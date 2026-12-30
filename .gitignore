@@ -1,37 +1,52 @@
-# This repository is public. Everything below stays on the owner's machine.
-
-# Planning and design documents: never committed.
-/docs/
-/CLAUDE.md
-/CLAUDE.local.md
-/.claude/
-*.zip
-
-# The owner's real reading list and real book photos: never committed.
-/private/
-*.odt
-*.docx
-*.doc
-
-# Secrets
-.env
-.env.*
-
-# Local databases and backups
-*.db
-*.db-journal
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
-
 # Build output
 /target/
-node_modules/
-dist/
 
-# Editor and OS noise
-.DS_Store
+# Flatpak build state
+/.flatpak-builder/
+/_build/
+/build-dir/
+/repo/
+
+# README.md is the only prose document in this repository
+*.md
+!/README.md
+*.txt
+*.org
+*.rst
+*.adoc
+*.odt
+*.docx
+*.pdf
+/notes/
+/scratch/
+
+# Databases, backups, and exports
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.db-*
+*.csv
+*.zip
+
+# Photos; only data/ may hold images
+*.heic
+*.HEIC
+*.heif
+*.jpg
+*.JPG
+*.jpeg
+*.png
+*.webp
+!/data/**
+
+# Logs, patches, editors, OS clutter
+*.log
+*.orig
+*.rej
+*.swp
+*~
 .idea/
 .vscode/
-*.swp
+.DS_Store
+.env
