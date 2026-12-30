@@ -1,0 +1,37 @@
+# This repository is public. Everything below stays on the owner's machine.
+
+# Planning and design documents: never committed.
+/docs/
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
+*.zip
+
+# The owner's real reading list and real book photos: never committed.
+/private/
+*.odt
+*.docx
+*.doc
+
+# Secrets
+.env
+.env.*
+
+# Local databases and backups
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Build output
+/target/
+node_modules/
+dist/
+
+# Editor and OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
