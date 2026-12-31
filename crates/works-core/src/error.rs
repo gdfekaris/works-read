@@ -36,6 +36,8 @@ pub enum Error {
     /// A stored value is one the app would never have written, so the
     /// file was changed by something else. Names the column.
     BadStoredValue { column: &'static str },
+    /// A data file was refused. Nothing was changed.
+    DataFile(crate::storage::DataFileProblem),
     /// A backup was written but did not pass its checks, and was
     /// discarded.
     BackupFailed,
@@ -80,7 +82,11 @@ impl Error {
                 Some("Choose another name, or file the works under the existing category.")
             }
             Self::BadStoredValue { .. } => Some("Restore the newest file from the backups folder."),
-            Self::Database(_) | Self::NotOurs | Self::Invalid(_) | Self::NotFound(_) => None,
+            Self::Database(_)
+            | Self::NotOurs
+            | Self::Invalid(_)
+            | Self::NotFound(_)
+            | Self::DataFile(_) => None,
         }
     }
 }
@@ -124,6 +130,7 @@ impl fmt::Display for Error {
                 "The reading list was written by a newer works-read (its format is version {found}; this app knows up to {supported})."
             ),
             Self::Invalid(refused) => refused.fmt(f),
+            Self::DataFile(problem) => problem.fmt(f),
             Self::NotFound(what) => write!(f, "That {what} is no longer on the reading list."),
             Self::InTrash => f.write_str("That work is in the trash."),
             Self::NameTaken => f.write_str("Another category already has that name."),
@@ -152,6 +159,7 @@ impl std::error::Error for Error {
             | Self::Damaged
             | Self::BackupFailed
             | Self::NotFound(_)
+            | Self::DataFile(_)
             | Self::InTrash
             | Self::NameTaken
             | Self::BadStoredValue { .. }

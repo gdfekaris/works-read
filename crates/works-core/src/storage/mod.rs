@@ -15,12 +15,16 @@ use migrate::{MIGRATIONS, Migration};
 mod backup;
 #[cfg(test)]
 mod crash_tests;
+pub mod datafile;
+#[cfg(test)]
+mod datafile_tests;
 mod migrate;
 mod records;
 #[cfg(test)]
 pub(crate) mod records_tests;
 
 pub use backup::BackupOutcome;
+pub use datafile::{DataFile, DataFileProblem, Imported};
 
 /// Marks a SQLite file as a works-read reading list ("WKRD"), so the
 /// app never touches a database that belongs to something else.
@@ -488,5 +492,47 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&elsewhere, dir.database()).unwrap();
         assert!(Database::open(&dir, now()).is_err());
         std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn every_statement_is_fixed_text() {
+        // No SQL is ever assembled from values: each call that runs a
+        // statement is given a literal, or a name that the compiler
+        // holds to fixed text. Values travel only as bound parameters.
+        const SOURCES: &[(&str, &str)] = &[
+            ("mod.rs", include_str!("mod.rs")),
+            ("migrate.rs", include_str!("migrate.rs")),
+            ("backup.rs", include_str!("backup.rs")),
+            ("records.rs", include_str!("records.rs")),
+            ("datafile.rs", include_str!("datafile.rs")),
+        ];
+        // Each is a `&'static str` parameter or constant where it is used.
+        const FIXED_NAMES: &[&str] = &["sql", "count", "migration.sql"];
+        let mut calls = 0;
+        for (file, source) in SOURCES {
+            // Tests may build statements; they run on made-up data.
+            let source = source.split("mod tests {").next().unwrap();
+            for call in [".execute(", ".execute_batch(", ".prepare(", ".query_row("] {
+                for (at, _) in source.match_indices(call) {
+                    let argument = source[at + call.len()..].trim_start();
+                    // A prepared statement's own query takes only values.
+                    let fixed = argument.starts_with('"')
+                        || argument.starts_with('[')
+                        || FIXED_NAMES.iter().any(|name| {
+                            argument
+                                .strip_prefix(name)
+                                .is_some_and(|rest| rest.starts_with([',', ')']))
+                        });
+                    let line = source[..at].lines().count();
+                    assert!(
+                        fixed,
+                        "{file}:{line} runs a statement that is not fixed text"
+                    );
+                    calls += 1;
+                }
+            }
+            assert!(!source.contains("format!(\"SELECT"), "{file}");
+        }
+        assert!(calls > 50, "only {calls} statements were found to check");
     }
 }

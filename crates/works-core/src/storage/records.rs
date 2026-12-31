@@ -17,23 +17,26 @@ use crate::{Error, Line, Timestamp, Uid, Year};
 
 /// A text column, read through the type that checks it. A value the
 /// type refuses can only have been put there from outside the app.
-fn stored<T: TryFrom<String>>(row: &Row<'_>, column: &'static str) -> Result<T, Error> {
+pub(super) fn stored<T: TryFrom<String>>(row: &Row<'_>, column: &'static str) -> Result<T, Error> {
     let text: String = row.get(column)?;
     T::try_from(text).map_err(|_| Error::BadStoredValue { column })
 }
 
-fn stored_opt<T: TryFrom<String>>(row: &Row<'_>, column: &'static str) -> Result<Option<T>, Error> {
+pub(super) fn stored_opt<T: TryFrom<String>>(
+    row: &Row<'_>,
+    column: &'static str,
+) -> Result<Option<T>, Error> {
     let text: Option<String> = row.get(column)?;
     text.map(T::try_from)
         .transpose()
         .map_err(|_| Error::BadStoredValue { column })
 }
 
-fn year(row: &Row<'_>, column: &'static str) -> Result<Year, Error> {
+pub(super) fn year(row: &Row<'_>, column: &'static str) -> Result<Year, Error> {
     Year::new(row.get(column)?).map_err(|_| Error::BadStoredValue { column })
 }
 
-fn year_opt(row: &Row<'_>, column: &'static str) -> Result<Option<Year>, Error> {
+pub(super) fn year_opt(row: &Row<'_>, column: &'static str) -> Result<Option<Year>, Error> {
     let number: Option<i64> = row.get(column)?;
     number
         .map(Year::new)
@@ -41,7 +44,7 @@ fn year_opt(row: &Row<'_>, column: &'static str) -> Result<Option<Year>, Error> 
         .map_err(|_| Error::BadStoredValue { column })
 }
 
-fn count_opt(row: &Row<'_>, column: &'static str) -> Result<Option<u32>, Error> {
+pub(super) fn count_opt(row: &Row<'_>, column: &'static str) -> Result<Option<u32>, Error> {
     let number: Option<i64> = row.get(column)?;
     number
         .map(u32::try_from)
@@ -49,7 +52,7 @@ fn count_opt(row: &Row<'_>, column: &'static str) -> Result<Option<u32>, Error> 
         .map_err(|_| Error::BadStoredValue { column })
 }
 
-fn name(row: &Row<'_>) -> Result<PersonName, Error> {
+pub(super) fn name(row: &Row<'_>) -> Result<PersonName, Error> {
     if let Some(literal) = stored_opt(row, "literal_name")? {
         return Ok(PersonName::Literal(literal));
     }
@@ -61,7 +64,7 @@ fn name(row: &Row<'_>) -> Result<PersonName, Error> {
 }
 
 /// The four name columns, in the order the statements below bind them.
-fn name_columns(name: &PersonName) -> [Option<&str>; 4] {
+pub(super) fn name_columns(name: &PersonName) -> [Option<&str>; 4] {
     match name {
         PersonName::Personal {
             family,
@@ -139,9 +142,9 @@ fn drop_unused_people(conn: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Writes every field of a work that the owner can change, and replaces
-/// its contributors, categories, and attributes.
-fn write_work(
+/// Writes every field of a work that the owner can change, leaving its
+/// contributors, categories, and attributes as they are.
+pub(super) fn write_work_fields(
     conn: &Connection,
     id: i64,
     details: &WorkDetails,
@@ -194,6 +197,18 @@ fn write_work(
     if changed == 0 {
         return Err(Error::NotFound("work"));
     }
+    Ok(())
+}
+
+/// Writes every field of a work that the owner can change, and replaces
+/// its contributors, categories, and attributes.
+fn write_work(
+    conn: &Connection,
+    id: i64,
+    details: &WorkDetails,
+    now: Timestamp,
+) -> Result<(), Error> {
+    write_work_fields(conn, id, details, now)?;
 
     conn.execute("DELETE FROM work_contributor WHERE work_id = ?1", [id])?;
     for (position, contributor) in (0i64..).zip(&details.contributors) {
@@ -283,7 +298,7 @@ fn insert_reading(
     Ok(conn.last_insert_rowid())
 }
 
-fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
+pub(super) fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
     let mut details_and_stamps = conn
         .prepare(
             "SELECT uuid, work_type, title, subtitle, container_title, container_number,
@@ -377,7 +392,7 @@ fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
     Ok(details_and_stamps)
 }
 
-fn load_reading(conn: &Connection, id: i64) -> Result<Reading, Error> {
+pub(super) fn load_reading(conn: &Connection, id: i64) -> Result<Reading, Error> {
     conn.prepare(
         "SELECT uuid, work_id, year_read, finished_on, position_in_year, rating, notes,
                 created_at, updated_at, deleted_at
@@ -532,14 +547,15 @@ impl Database {
     /// The list: every reading not in the trash, with its work. Newest
     /// year first; within a year in the order finished. Readings with
     /// no date come before the dated ones of their year, in the order
-    /// of the document they came from.
+    /// of the document they came from. Nothing in the order depends on
+    /// row numbers, so it is the same after an export and import.
     pub fn entries(&self) -> Result<Vec<Entry>, Error> {
         entries(
             &self.conn,
             "SELECT r.id FROM reading r JOIN work w ON w.id = r.work_id
              WHERE r.deleted_at IS NULL AND w.deleted_at IS NULL
              ORDER BY r.year_read DESC, r.finished_on IS NOT NULL, r.finished_on,
-                      r.position_in_year IS NULL, r.position_in_year, r.id",
+                      r.position_in_year IS NULL, r.position_in_year, r.created_at, r.uuid",
         )
     }
 
@@ -549,7 +565,7 @@ impl Database {
             &self.conn,
             "SELECT r.id FROM reading r JOIN work w ON w.id = r.work_id
              WHERE r.deleted_at IS NOT NULL OR w.deleted_at IS NOT NULL
-             ORDER BY coalesce(r.deleted_at, w.deleted_at) DESC, r.id DESC",
+             ORDER BY coalesce(r.deleted_at, w.deleted_at) DESC, r.uuid",
         )
     }
 
@@ -578,7 +594,7 @@ impl Database {
     pub fn people(&self) -> Result<Vec<Person>, Error> {
         let mut stmt = self.conn.prepare(
             "SELECT id, uuid, family_name, given_names, suffix, literal_name
-             FROM person ORDER BY sort_key, id",
+             FROM person ORDER BY sort_key, uuid",
         )?;
         let mut rows = stmt.query([])?;
         let mut found = Vec::new();

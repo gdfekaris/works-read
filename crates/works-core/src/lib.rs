@@ -25,7 +25,7 @@ pub use model::{
     Person, PersonId, PersonName, Reading, ReadingDetails, ReadingId, Verbatim, Work, WorkDetails,
     WorkId,
 };
-pub use storage::{BackupOutcome, Database};
+pub use storage::{BackupOutcome, DataFile, DataFileProblem, Database, Imported};
 pub use text::{Invalid, Line, Prose, Why};
 
 /// The app's version, as shown to the owner.

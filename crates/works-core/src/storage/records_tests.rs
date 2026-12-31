@@ -343,7 +343,11 @@ fn a_deleted_reading_leaves_the_list_and_comes_back() {
     assert_eq!(db.people().unwrap().len(), 2);
 
     db.restore_reading(gone).unwrap();
-    assert_eq!(titles(&db), ["Low Tide", "The Salt Road"]);
+    // Added in the same second with no date or place, the two may come
+    // in either order.
+    let mut back = titles(&db);
+    back.sort();
+    assert_eq!(back, ["Low Tide", "The Salt Road"]);
     assert!(db.trash().unwrap().is_empty());
     assert_eq!(db.reading(kept).unwrap().deleted_at, None);
 }
