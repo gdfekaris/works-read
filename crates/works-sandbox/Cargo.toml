@@ -1,0 +1,22 @@
+[package]
+name = "works-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2.190"
+landlock = "0.4.7"
+seccompiler = { version = "0.5.0", default-features = false }
+
+# The file limits refuse to apply while other threads run, so this runs
+# as a program of its own, without the test runner's threads.
+[[test]]
+name = "landlock"
+harness = false

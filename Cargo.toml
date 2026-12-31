@@ -14,6 +14,9 @@ publish = false
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+# The few unsafe blocks, all in tests of the sandbox, say why they are
+# sound.
+undocumented_unsafe_blocks = "deny"
 # Running other programs and handing files to other applications are
 # banned; the paths live in clippy.toml.
 disallowed_methods = "deny"
