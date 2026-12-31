@@ -1,0 +1,19 @@
+[package]
+name = "works-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Decoders written in Rust for the three formats accepted, and the JPEG
+# encoder. No other format is compiled in.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[dev-dependencies]
+works-sandbox = { path = "../works-sandbox", version = "0.1.0" }

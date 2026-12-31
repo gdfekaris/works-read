@@ -41,6 +41,13 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# Decoding and resizing photos unoptimized makes the media tests crawl.
+[profile.dev.package.works-media]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
 # cargo-vet's audit records live with the other build files.
 [workspace.metadata.vet]
 store = { path = "./build-aux/supply-chain" }
