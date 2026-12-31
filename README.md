@@ -11,12 +11,14 @@ grouping; entries are added and corrected in a form; publishers,
 people, and categories are kept in order on pages of their own; and the
 list is written out as an OpenDocument, Word, or PDF document or as a
 data file that holds everything. A list kept by hand in an OpenDocument
-file can be imported from the command line. Adding books from photos is
-being built: the app holds an API key for it, encrypted under a
-passphrase, keeps a monthly ceiling on what the model may cost, and can
-send the photos of one book to Claude and show what was read, as a
-trial that saves nothing. Drafting an entry from photos is next. There
-is no release to install.
+file can be imported from the command line. A book can be added from
+photos of its cover, title page, and copyright page: Claude reads what
+is printed, Open Library is asked about the ISBN, and the draft opens
+in the form beside the photos for you to check before anything is
+saved. That needs an API key from the Claude Console, which the app
+keeps encrypted under a passphrase, with a monthly ceiling on what the
+model may cost. Everything else works with no network and no key.
+There is no release to install.
 
 ## Building
 
@@ -186,9 +188,24 @@ little as possible. Each claim below says how to check it.
   make or use no socket, and write only to standard output and error
   (`confine_thread` in `crates/works-sandbox`, tested in
   `tests/confine.rs`).
-- **The app keeps no copy of a photo.** Photos are bytes in memory for
-  one request and are dropped when it ends; the types that hold them
-  print only their size.
+- **The app keeps no copy of a photo.** Photos are bytes in memory
+  while one book is added, shown beside the form from memory, and
+  dropped when the form closes; the types that hold them print only
+  their size. A test runs a whole intake, with the entry saved and the
+  log, usage records, catalog cache, and a backup written, then
+  searches every file the app keeps for any stretch of the photos as
+  chosen or as sent, and checks the chosen files are untouched
+  (`an_intake_leaves_no_image_behind` in `crates/works-app/src/trial.rs`).
+- **Nothing a model says is saved until you save it.** The draft opens
+  in the same form as a typed entry, each field marked with where it
+  came from, and is checked like anything typed.
+- **The catalog is sent an ISBN and nothing else:** no key, no title,
+  nothing about you beyond the app's name and version
+  (`crates/works-net/src/catalog.rs`). Its answer only fills fields the
+  photos did not show; where the two differ you are told and the
+  photos' reading is kept. The answer is read field by field into
+  lines of text, and kept in the database so the same ISBN is not asked
+  for twice.
 - **What a model says is only text.** A reply is read into a fixed
   record, field by field, within the same limits as text you type; a
   reply with anything else in it is refused whole
