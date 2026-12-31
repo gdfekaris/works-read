@@ -17,6 +17,7 @@ use works_sandbox::Enforced;
 
 use crate::citation::CitationText;
 use crate::details;
+use crate::export_page::{self, Choice, FileKind};
 use crate::form::{FormView, Purpose};
 use crate::list::{List, Row};
 use crate::pages;
@@ -120,6 +121,10 @@ pub enum Msg {
     RenamePerson(PersonId, String),
     RenameCategory(CategoryId, String),
     RemoveCategory(CategoryId),
+    /// What to write was chosen; ask where.
+    ExportChosen(Choice),
+    /// Where to write was chosen.
+    ExportTo(Choice, gtk::gio::File),
     /// Development only: choose by place in a menu or in the list.
     #[cfg(feature = "preview")]
     PreviewGroup(usize),
@@ -138,6 +143,7 @@ pub enum Page {
     Publishers,
     People,
     Categories,
+    Export,
 }
 
 /// What each choice of grouping and order is called in the menus, in
@@ -382,6 +388,13 @@ impl App {
                 Ok(pages::people(&all, &credits, sender))
             }),
             Page::Categories => db.categories().map(|all| pages::categories(&all, sender)),
+            Page::Export => {
+                let years: Vec<Year> = view::years(&self.entries)
+                    .into_iter()
+                    .map(|(year, _)| year)
+                    .collect();
+                Ok(export_page::page(&years, sender))
+            }
         };
         match built {
             Ok(widget) => {
@@ -807,6 +820,7 @@ impl SimpleComponent for App {
             ("Publishers", || Msg::ShowPage(Page::Publishers)),
             ("People", || Msg::ShowPage(Page::People)),
             ("Categories", || Msg::ShowPage(Page::Categories)),
+            ("Export…", || Msg::ShowPage(Page::Export)),
             ("Trash", || Msg::ShowTrash),
             ("About works-read", || Msg::About),
         ] {
@@ -1153,6 +1167,58 @@ impl SimpleComponent for App {
                         self.show_page(Page::Categories, &sender);
                     }
                     Err(problem) => self.problem(&problem),
+                }
+            }
+            Msg::ExportChosen(choice) => {
+                let dialog = gtk::FileDialog::builder()
+                    .title("Save the Reading List")
+                    .initial_name(choice.kind.file_name())
+                    .build();
+                let sender = sender.clone();
+                dialog.save(
+                    Some(&self.window),
+                    None::<&gtk::gio::Cancellable>,
+                    move |chosen| {
+                        // Closing the dialog without choosing is not a
+                        // problem to report.
+                        if let Ok(file) = chosen {
+                            sender.input(Msg::ExportTo(choice, file));
+                        }
+                    },
+                );
+            }
+            Msg::ExportTo(choice, file) => {
+                let Some(db) = &self.db else { return };
+                let listing = || works_core::export::arrange(&self.entries, &choice.options);
+                let bytes = match choice.kind {
+                    FileKind::Odt => works_core::export::odt::write(&listing())
+                        .map_err(|problem| explain(&problem)),
+                    FileKind::Docx => works_core::export::docx::write(&listing())
+                        .map_err(|problem| explain(&problem)),
+                    FileKind::Pdf => crate::pdf::write(&listing()),
+                    FileKind::Data => db
+                        .export(now())
+                        .and_then(|data| data.to_json())
+                        .map(String::into_bytes)
+                        .map_err(|problem| explain(&problem)),
+                };
+                // Written through the file the dialog gave, which in
+                // the Flatpak is the app's only way to that folder.
+                // Readable by the owner alone.
+                let written = bytes.and_then(|bytes| {
+                    file.replace_contents(
+                        &bytes,
+                        None,
+                        false,
+                        gtk::gio::FileCreateFlags::PRIVATE
+                            | gtk::gio::FileCreateFlags::REPLACE_DESTINATION,
+                        None::<&gtk::gio::Cancellable>,
+                    )
+                    .map_err(|problem| format!("The file could not be written: {problem}."))
+                });
+                match written {
+                    Ok(_) => self.say("Saved."),
+                    Err(why) => self.say(&why),
                 }
             }
             Msg::Add => {

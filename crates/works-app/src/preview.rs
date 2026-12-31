@@ -74,6 +74,7 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "publishers" => Some(Msg::ShowPage(crate::app::Page::Publishers)),
             "people" => Some(Msg::ShowPage(crate::app::Page::People)),
             "categories" => Some(Msg::ShowPage(crate::app::Page::Categories)),
+            "export" => Some(Msg::ShowPage(crate::app::Page::Export)),
             "group" => value.parse().ok().map(Msg::PreviewGroup),
             "order" => value.parse().ok().map(Msg::PreviewOrder),
             "select" => value.parse().ok().map(Msg::PreviewSelect),
