@@ -6,9 +6,10 @@ records and shown as MLA citations grouped by the year you finished each
 one.
 
 **State:** early development. The reading list can be stored, backed
-up, exported, and imported, and a command-line tool can add to it and
-print it. The app itself still opens an empty window, and nothing
-produces citations yet. There is no release to install.
+up, exported, and imported, and each work is turned into an MLA
+citation (seventh edition) by fixed rules. A command-line tool can add
+to the list and print it. The app itself still opens an empty window.
+There is no release to install.
 
 ## Building
 
@@ -82,7 +83,7 @@ window. It is for checking and moving the data, not for daily use.
 cargo run -p works-cli -- init
 cargo run -p works-cli -- add --title "A Title" --author "Family, Given" \
     --finished 2026-12-30
-cargo run -p works-cli -- list
+cargo run -p works-cli -- list --markdown
 cargo run -p works-cli -- export ~/reading-list.json
 cargo run -p works-cli -- --data-dir /another/folder import ~/reading-list.json
 ```
@@ -95,7 +96,7 @@ folder the Flatpak uses; point it at another with `--data-dir`.
 
 | Crate | What it holds |
 | --- | --- |
-| `works-core` | Everything about the reading list itself: the records, the database, backups, and the data file. No user interface and no network. |
+| `works-core` | Everything about the reading list itself: the records, the database, backups, the data file, and the citation formatter. No user interface and no network. |
 | `works-sandbox` | The limits the app and the command-line tool put on themselves at startup. |
 | `works-cli` | `works-read-cli`, a command-line front end to the core. |
 | `works-app` | The GTK application. |
@@ -153,6 +154,16 @@ little as possible. Each claim below says how to check it.
   refused file changes nothing
   (`crates/works-core/src/storage/datafile.rs`, with a set of damaged and
   hostile files in its tests).
+- **Citations are made by fixed rules from stored fields**
+  (`crates/works-core/src/mla`). The formatter reads no file, database,
+  clock, or network, so the same record always gives the same citation.
+  Its table of cases in `cases.rs` is the specification: one made-up
+  work and its exact citation for every rule.
+- **Stored text is never markup.** A citation is a list of spans, and
+  each renderer (plain text, Markdown, HTML) escapes what it is given;
+  the tests pass titles full of markup through each. The one notation
+  read from stored text is a pair of asterisks for italics in a citation
+  typed by hand.
 - **A crash cannot leave the list half written.** Every change is one
   transaction, and tests copy the files as a power cut would leave them
   and open them again.
