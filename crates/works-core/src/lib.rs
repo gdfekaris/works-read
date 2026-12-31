@@ -10,6 +10,7 @@ pub mod ident;
 pub mod isbn;
 pub mod kinds;
 pub mod log;
+pub mod mla;
 pub mod model;
 pub mod paths;
 pub mod storage;
