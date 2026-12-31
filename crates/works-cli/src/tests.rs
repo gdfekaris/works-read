@@ -64,6 +64,35 @@ fn refuses_what_it_does_not_understand() {
         &["list", "extra"],
         &["list", "--title", "T"],
         &["list", "--new"],
+        &["backup", "--markdown"],
+        &["add", "--title", "T", "--year-read", "2026", "--markdown"],
+        &[
+            "add",
+            "--title",
+            "T",
+            "--year-read",
+            "2026",
+            "--type",
+            "scroll",
+        ],
+        &[
+            "add",
+            "--title",
+            "T",
+            "--year-read",
+            "2026",
+            "--date",
+            "May 2016",
+        ],
+        &[
+            "add",
+            "--title",
+            "T",
+            "--year-read",
+            "2026",
+            "--accessed",
+            "2016-05",
+        ],
         &["add", "--title"],
         &["add", "--title", "T"],
         &["add", "--finished", "2026-12-30"],
@@ -199,7 +228,7 @@ fn empty_and_relative_settings_are_passed_over() {
 }
 
 #[test]
-fn a_book_is_added_and_listed() {
+fn a_book_is_added_and_listed_as_a_citation() {
     let data = temp_dir("add-list");
     assert_eq!(
         cli(&data, day(0), &["list"]).unwrap(),
@@ -219,6 +248,12 @@ fn a_book_is_added_and_listed() {
             "Okafor, Ada",
             "--author",
             "Reyes, Ben",
+            "--city",
+            "Boston",
+            "--publisher",
+            "Harbor Books, Inc.",
+            "--year",
+            "2019",
             "--finished",
             "2026-03-01",
         ],
@@ -250,9 +285,122 @@ fn a_book_is_added_and_listed() {
 
     assert_eq!(
         cli(&data, day(0), &["list"]).unwrap(),
-        "2026 (2)\n  Low Tide\n  The Salt Road, by Ada Okafor and Ben Reyes (finished 2026-03-01)\n\
-         2015 (1)\n  Annual Report: 2014, by Harbor Historical Society"
+        "2026 (2)\n  Low Tide. N.p.: n.p., n.d. Print.\n  \
+         Okafor, Ada, and Ben Reyes. The Salt Road. Boston: Harbor Books, 2019. Print.\n\
+         2015 (1)\n  Harbor Historical Society. Annual Report: 2014. N.p.: n.p., n.d. Print."
     );
+    let marked = cli(&data, day(0), &["list", "--markdown"]).unwrap();
+    assert!(
+        marked.contains("Okafor, Ada, and Ben Reyes. *The Salt Road*. Boston:"),
+        "{marked}"
+    );
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn every_part_of_a_citation_can_be_typed() {
+    let data = temp_dir("add-all");
+    let add = |words: &[&str]| {
+        let all = [&["add", "--year-read", "2026"][..], words].concat();
+        cli(&data, day(0), &all).unwrap();
+    };
+    add(&[
+        "--title",
+        "Winter Arithmetic",
+        "--author",
+        "Varga, Ilse",
+        "--translator",
+        "Hale, Tom",
+        "--editor",
+        "Lund, Cy",
+        "--first-published",
+        "1987",
+        "--edition",
+        "2nd",
+        "--volume",
+        "2",
+        "--city",
+        "Boston",
+        "--publisher",
+        "Northlight Books",
+        "--short-publisher",
+        "Northlight",
+        "--year",
+        "2016",
+        "--series",
+        "Northern Voices 4",
+        "--format",
+        "ebook",
+        "--medium",
+        "Kindle file",
+    ]);
+    add(&[
+        "--type",
+        "essay",
+        "--title",
+        "On Fog",
+        "--author",
+        "Okafor, Ada",
+        "--in",
+        "Voices of the Coast",
+        "--editor",
+        "Lund, Cy",
+        "--city",
+        "Boston",
+        "--short-publisher",
+        "Harbor",
+        "--year",
+        "2019",
+        "--pages",
+        "45-67",
+    ]);
+    add(&[
+        "--type",
+        "article",
+        "--title",
+        "The Last Keeper",
+        "--author",
+        "Okafor, Ada",
+        "--in",
+        "Harbor Monthly",
+        "--date",
+        "2014-09",
+        "--pages",
+        "20-24",
+        "--accessed",
+        "2015-05-06",
+    ]);
+    add(&[
+        "--type",
+        "film",
+        "--title",
+        "Low Tide",
+        "--director",
+        "Reyes, Ben",
+        "--performer",
+        "Okafor, Ada",
+        "--short-publisher",
+        "Harbor Pictures",
+        "--year",
+        "2010",
+        "--medium",
+        "DVD",
+    ]);
+    add(&["--title", "By Hand", "--cite-as", "Anon. *By Hand*. Typed."]);
+    let listed = cli(&data, day(0), &["list", "--markdown"]).unwrap();
+    for citation in [
+        "Varga, Ilse. *Winter Arithmetic*. 1987. Trans. Tom Hale. Ed. Cy Lund. 2nd ed. Vol. 2. \
+         Boston: Northlight, 2016. Kindle file. Northern Voices 4.",
+        "Okafor, Ada. \"On Fog.\" *Voices of the Coast*. Ed. Cy Lund. Boston: Harbor, 2019. 45-67. Print.",
+        "Okafor, Ada. \"The Last Keeper.\" *Harbor Monthly* Sept. 2014: 20-24. Web. 6 May 2015.",
+        "*Low Tide*. Dir. Ben Reyes. Perf. Ada Okafor. Harbor Pictures, 2010. DVD.",
+        "Anon. *By Hand*. Typed.",
+    ] {
+        assert!(
+            listed.contains(&format!("  {citation}\n")) || listed.ends_with(citation),
+            "{citation}\n{listed}"
+        );
+    }
     std::fs::remove_dir_all(data).unwrap();
 }
 

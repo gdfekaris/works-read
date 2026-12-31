@@ -75,7 +75,7 @@ fn a_list_is_made_filled_exported_and_imported_under_the_limits() {
     assert!(ok, "{err}");
     assert_eq!(
         listed,
-        "2026 (1)\n  The Salt Road, by Ada Okafor (finished 2026-03-01)\n"
+        "2026 (1)\n  Okafor, Ada. The Salt Road. N.p.: n.p., n.d. Print.\n"
     );
 
     let file = out.join("list.json");

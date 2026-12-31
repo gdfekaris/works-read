@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
+use works_core::mla::{Style, cite};
 use works_core::paths::DataDir;
 use works_core::{
     BackupOutcome, Contributor, DataFile, Database, Date, Entry, Format, Invalid, Isbn13, Line,
@@ -24,7 +25,8 @@ Commands:
   limits           Print the limits this program has put on itself
   init             Make the reading list, if it is not there yet
   add <options>    Add a book and one reading of it
-  list             Print the reading list, newest year first
+  list             Print the reading list as citations, newest year
+                   first; with --markdown, italics are marked
   export <file>    Write the whole list to a data file
   import <file>    Read a data file into an empty list
   backup           Make today's backup now, if one is due
@@ -33,18 +35,38 @@ Options for add:
   --title <text>           Required
   --finished <YYYY-MM-DD>  The day it was finished, or
   --year-read <year>       only the year
-  --author <name>          \"Family, Given\", or a single name as it
-                           stands; repeat for more authors
-  --subtitle <text>
-  --publisher <text>
-  --city <text>
-  --year <year>            Year of publication
-  --isbn <digits>
-  --format <print|ebook|audiobook>
   --rating <1-5>
   --notes <text>
   --reread                 It is already on the list: add a reading
   --new                    It only looks like one already on the list
+
+  --type <kind>            book (the default), article, essay, story,
+                           poem, film, performance, television,
+                           recording, web, other
+  --format <print|ebook|audiobook>
+  --subtitle <text>
+  --author <name>          \"Family, Given\", or a single name as it
+                           stands; repeat for more. The same goes for
+  --editor, --translator, --illustrator, --introduction, --narrator,
+  --director, --performer
+  --publisher <text>       As printed, and
+  --short-publisher <text> as a citation shortens it
+  --city <text>
+  --year <year>            Year of publication, or
+  --date <date>            YYYY-MM or YYYY-MM-DD where a citation
+                           gives more than the year
+  --first-published <year> For a book published again
+  --edition <text>         \"2nd\", \"Revised\"
+  --volume <text>
+  --series <text>
+  --in <title>             The journal, anthology, or site it is in
+  --number <text>          A journal's volume and issue: \"12.3\"
+  --pages <text>           Or the venue of a performance
+  --accessed <YYYY-MM-DD>  The day a web page was read
+  --medium <text>          When not the usual one: \"Kindle file\", \"DVD\"
+  --isbn <digits>
+  --cite-as <text>         A citation typed by hand, *asterisks* for
+                           italics, used in place of the made one
 
 The data folder is, in order: --data-dir, $WORKS_READ_DATA_DIR,
 $XDG_DATA_HOME/works-read, ~/.local/share/works-read.";
@@ -73,7 +95,7 @@ enum Command {
     Limits,
     Init,
     Add(Box<NewEntry>),
-    List,
+    List { markdown: bool },
     Export(PathBuf),
     Import(PathBuf),
     Backup,
@@ -93,9 +115,9 @@ fn refused(option: &str, invalid: Invalid) -> String {
 
 /// A name as typed: "Family, Given" for a person, anything without a
 /// comma for an organisation or a single name.
-fn author(typed: &str) -> Result<PersonName, String> {
+fn person(option: &str, typed: &str) -> Result<PersonName, String> {
     let check = |field: &'static str, text: &str| {
-        Line::new(text).map_err(|why| refused("--author", Invalid::new(field, why)))
+        Line::new(text).map_err(|why| refused(option, Invalid::new(field, why)))
     };
     Ok(match typed.split_once(',') {
         Some((family, given)) => PersonName::Personal {
@@ -156,10 +178,54 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
             Line::new(value).map_err(|why| refused(option, Invalid::new(field, why)))
         };
         match option {
-            "--author" => work.contributors.push(Contributor {
-                name: author(value)?,
-                role: Role::Author,
-            }),
+            "--author" | "--editor" | "--translator" | "--illustrator" | "--introduction"
+            | "--narrator" | "--director" | "--performer" => {
+                let role: Role = option
+                    .trim_start_matches("--")
+                    .parse()
+                    .map_err(|_| format!("not understood: {option}"))?;
+                work.contributors.push(Contributor {
+                    name: person(option, value)?,
+                    role,
+                });
+            }
+            "--type" => {
+                work.work_type = value
+                    .parse()
+                    .map_err(|why| refused(option, Invalid::new("type", why)))?;
+            }
+            "--short-publisher" => work.publisher_short = Some(line("short publisher")?),
+            "--edition" => work.edition_statement = Some(line("edition")?),
+            "--volume" => work.volume = Some(line("volume")?),
+            "--series" => work.series = Some(line("series")?),
+            "--in" => work.container_title = Some(line("larger work")?),
+            "--number" => work.container_number = Some(line("number")?),
+            "--pages" => work.location = Some(line("pages")?),
+            "--medium" => work.medium = Some(line("medium")?),
+            "--cite-as" => work.citation_override = Some(line("citation")?),
+            "--date" => {
+                let date: PartialDate = value
+                    .parse()
+                    .map_err(|why| refused(option, Invalid::new("date published", why)))?;
+                work.publication_date = Some(date);
+            }
+            "--accessed" => {
+                let day: Date = value
+                    .parse()
+                    .map_err(|why| refused(option, Invalid::new("date accessed", why)))?;
+                work.accessed_on = Some(day);
+            }
+            "--first-published" => {
+                let year = value
+                    .parse()
+                    .map_err(|_| format!("{option}: not a year"))
+                    .and_then(|n| {
+                        Year::new(n).map_err(|why| {
+                            refused(option, Invalid::new("year first published", why))
+                        })
+                    })?;
+                work.original_publication_year = Some(year);
+            }
             "--subtitle" => work.subtitle = Some(line("subtitle")?),
             "--publisher" => work.publisher = Some(line("publisher")?),
             "--city" => work.publication_city = Some(line("city")?),
@@ -203,10 +269,15 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
     reading.notes = notes;
     reading.check().map_err(|invalid| invalid.to_string())?;
 
-    let if_listed = match flags {
+    let again: Vec<&str> = flags
+        .iter()
+        .map(String::as_str)
+        .filter(|flag| ["--reread", "--new"].contains(flag))
+        .collect();
+    let if_listed = match again[..] {
         [] => IfListed::Ask,
-        [flag] if flag == "--reread" => IfListed::AddReading,
-        [flag] if flag == "--new" => IfListed::AddAnyway,
+        ["--reread"] => IfListed::AddReading,
+        ["--new"] => IfListed::AddAnyway,
         _ => return Err("give --reread or --new, not both".into()),
     };
     Ok(NewEntry {
@@ -233,7 +304,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
                 let folder = args.next().ok_or("--data-dir needs a folder after it")?;
                 data_dir = Some(PathBuf::from(folder));
             }
-            "--reread" | "--new" => flags.push(word.to_owned()),
+            "--reread" | "--new" | "--markdown" => flags.push(word.to_owned()),
             option if option.starts_with("--") => {
                 let value = args
                     .next()
@@ -259,7 +330,9 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
         "where" => Command::Where,
         "limits" => Command::Limits,
         "init" => Command::Init,
-        "list" => Command::List,
+        "list" => Command::List {
+            markdown: flags.iter().any(|flag| flag == "--markdown"),
+        },
         "backup" => Command::Backup,
         "export" => Command::Export(file("a file to write")?),
         "import" => Command::Import(file("a file to read")?),
@@ -269,9 +342,15 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
     if let Some(extra) = words.next() {
         return Err(format!("not understood: {extra}"));
     }
-    if !matches!(command, Command::Add(_))
-        && let Some(option) = options.first().map(|(o, _)| o).or(flags.first())
-    {
+    let stray = match command {
+        Command::Add(_) => flags.iter().find(|flag| *flag == "--markdown"),
+        Command::List { .. } => options
+            .first()
+            .map(|(option, _)| option)
+            .or(flags.iter().find(|flag| *flag != "--markdown")),
+        _ => options.first().map(|(option, _)| option).or(flags.first()),
+    };
+    if let Some(option) = stray {
         return Err(format!("not understood: {option}"));
     }
     Ok(Request { data_dir, command })
@@ -383,38 +462,8 @@ fn writable(command: &Command, data: &Path) -> Vec<PathBuf> {
     folders
 }
 
-/// One line of the list, plainly. Not a citation: those are the
-/// formatter's work.
-fn line(entry: &Entry) -> String {
-    let work = &entry.work.details;
-    let mut text = format!("  {}", work.title);
-    if let Some(subtitle) = &work.subtitle {
-        text.push_str(&format!(": {subtitle}"));
-    }
-    let authors: Vec<String> = work
-        .contributors
-        .iter()
-        .filter(|c| c.role == Role::Author)
-        .map(|c| match &c.name {
-            PersonName::Personal {
-                family,
-                given: Some(given),
-                ..
-            } => format!("{given} {family}"),
-            PersonName::Personal { family, .. } => family.to_string(),
-            PersonName::Literal(name) => name.to_string(),
-        })
-        .collect();
-    if !authors.is_empty() {
-        text.push_str(&format!(", by {}", authors.join(" and ")));
-    }
-    if let Some(day) = entry.reading.details.finished_on {
-        text.push_str(&format!(" (finished {day})"));
-    }
-    text
-}
-
-fn list(entries: &[Entry]) -> String {
+/// The list as citations under the year each was finished.
+fn list(entries: &[Entry], markdown: bool) -> String {
     if entries.is_empty() {
         return "The reading list is empty.".into();
     }
@@ -430,7 +479,12 @@ fn list(entries: &[Entry]) -> String {
             lines.push(format!("{year} ({count})"));
             current = Some(year);
         }
-        lines.push(line(entry));
+        let citation = cite(&entry.work.details, Style::Mla7);
+        lines.push(if markdown {
+            format!("  {}", citation.markdown())
+        } else {
+            format!("  {}", citation.plain())
+        });
     }
     lines.join("\n")
 }
@@ -494,7 +548,7 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
             dir.database().display()
         )),
         Command::Add(new) => add(&db, &new, now),
-        Command::List => Ok(list(&db.entries().map_err(explain)?)),
+        Command::List { markdown } => Ok(list(&db.entries().map_err(explain)?, markdown)),
         Command::Export(file) => {
             let exported = db.export(now).map_err(explain)?;
             exported.write_to(&file).map_err(explain)?;
