@@ -4,8 +4,10 @@
 
 #![forbid(unsafe_code)]
 
+mod base64;
 pub mod http;
+pub mod messages;
 pub mod retry;
 mod roots;
 
-pub use http::{Client, HOSTS, Host, Method, NetError, Request, Response};
+pub use http::{Client, HOSTS, Host, Method, NetError, Request, Response, Transport};

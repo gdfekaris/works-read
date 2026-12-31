@@ -263,6 +263,20 @@ fn built(request: Request) -> Result<http::Request<Vec<u8>>, NetError> {
         .map_err(|_| NetError::Refused)
 }
 
+/// What carries a request to a host and brings back the answer. The
+/// app has one, [`Client`]; tests stand in another that never touches
+/// the network.
+pub trait Transport {
+    /// Sends `request` once.
+    fn send(&self, request: Request) -> Result<Response, NetError>;
+
+    /// How much of each wait between tries is really waited: all of it,
+    /// except in tests.
+    fn patience(&self) -> f64 {
+        1.0
+    }
+}
+
 /// The HTTPS client, made once and shared by the model's client and
 /// the catalog's.
 #[derive(Clone)]
@@ -300,10 +314,11 @@ impl Client {
             agent: Agent::new_with_config(config),
         }
     }
+}
 
-    /// Sends `request` once. A redirect is treated as an error rather
-    /// than followed.
-    pub fn send(&self, request: Request) -> Result<Response, NetError> {
+impl Transport for Client {
+    /// A redirect is treated as an error rather than followed.
+    fn send(&self, request: Request) -> Result<Response, NetError> {
         if !safe_path(&request.path) {
             return Err(NetError::Refused);
         }

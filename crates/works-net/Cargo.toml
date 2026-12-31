@@ -16,3 +16,6 @@ workspace = true
 ureq = { version = "3.5.0", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
 zeroize = "1.9.1"
+works-core = { path = "../works-core", version = "0.1.0" }
+works-keys = { path = "../works-keys", version = "0.1.0" }
+serde_json = "1.0.157"

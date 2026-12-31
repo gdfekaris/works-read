@@ -140,15 +140,31 @@ impl Database {
     }
 
     /// Records what an answered request did use, in place of the worst
-    /// that was reserved for it, and returns its cost. `model` is the
-    /// one that answered.
+    /// that was reserved for it, and returns its cost. `attempts` names
+    /// each model that worked on the request and what it used, the one
+    /// that answered last: a request one model declines may be answered
+    /// by another, and both are billed.
     pub fn settle_call(
         &self,
         reserved: Reserved,
-        model: &str,
-        used: Usage,
+        attempts: &[(&str, Usage)],
     ) -> Result<Micros, Error> {
-        let cost = Price::of(model).cost(used);
+        let Some((model, _)) = attempts.last() else {
+            return Err(Error::NotFound("request"));
+        };
+        let mut cost = Micros(0);
+        let mut used = Usage::default();
+        for (model, usage) in attempts {
+            cost = cost.plus(Price::of(model).cost(*usage));
+            used.input_tokens = used.input_tokens.saturating_add(usage.input_tokens);
+            used.output_tokens = used.output_tokens.saturating_add(usage.output_tokens);
+            used.cache_read_tokens = used
+                .cache_read_tokens
+                .saturating_add(usage.cache_read_tokens);
+            used.cache_write_tokens = used
+                .cache_write_tokens
+                .saturating_add(usage.cache_write_tokens);
+        }
         let changed = self.conn.execute(
             "UPDATE model_usage SET model = ?2, input_tokens = ?3, output_tokens = ?4,
                  cache_read_tokens = ?5, cache_write_tokens = ?6, cost_micros = ?7,
@@ -264,7 +280,7 @@ mod tests {
             output_tokens: 1_500,
             ..Usage::default()
         };
-        let cost = db.settle_call(reserved, MODEL, used).unwrap();
+        let cost = db.settle_call(reserved, &[(MODEL, used)]).unwrap();
         assert_eq!(cost, Micros(54_000));
         assert_eq!(spent_now(&db), Micros(54_000));
     }
@@ -279,8 +295,17 @@ mod tests {
             input_tokens: 1_000_000,
             ..Usage::default()
         };
-        let cost = db.settle_call(reserved, "claude-opus-4-8", used).unwrap();
-        assert_eq!(cost, Micros::from_cents(500));
+        // The first model declined after reading the request; both
+        // are paid for.
+        let cost = db
+            .settle_call(reserved, &[(MODEL, used), ("claude-opus-4-8", used)])
+            .unwrap();
+        assert_eq!(cost, Micros::from_cents(900));
+        let tokens: i64 = db
+            .conn
+            .query_row("SELECT input_tokens FROM model_usage", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tokens, 2_000_000);
         let model: String = db
             .conn
             .query_row("SELECT model FROM model_usage", [], |r| r.get(0))
@@ -320,9 +345,9 @@ mod tests {
             .reserve_call(now(), Task::Extract, MODEL, costing(70))
             .unwrap();
         let id = reserved.0;
-        db.settle_call(reserved, MODEL, costing(3)).unwrap();
+        db.settle_call(reserved, &[(MODEL, costing(3))]).unwrap();
         assert!(matches!(
-            db.settle_call(Reserved(id), MODEL, costing(0)),
+            db.settle_call(Reserved(id), &[(MODEL, costing(0))]),
             Err(Error::NotFound("request"))
         ));
         db.release_call(Reserved(id)).unwrap();

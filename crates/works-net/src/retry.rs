@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::http::{Client, NetError, Request, Response};
+use crate::http::{NetError, Request, Response, Transport};
 
 /// Tries in all, including the first.
 pub const MAX_ATTEMPTS: u32 = 4;
@@ -51,7 +51,7 @@ fn wait(duration: Duration, cancel: &AtomicBool) -> bool {
 /// Sends the request `make` builds, again if the host is busy, until
 /// it answers, the tries run out, or `cancel` is set.
 pub fn send(
-    client: &Client,
+    client: &impl Transport,
     make: impl Fn() -> Request,
     cancel: &AtomicBool,
 ) -> Result<Response, NetError> {
@@ -63,7 +63,7 @@ pub fn send(
         let outcome = client.send(make());
         match delay(&outcome, attempt) {
             Some(wait_for) => {
-                if wait(wait_for, cancel) {
+                if wait(wait_for.mul_f64(client.patience()), cancel) {
                     return Err(NetError::Cancelled);
                 }
                 attempt += 1;

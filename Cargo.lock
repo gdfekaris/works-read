@@ -1699,7 +1699,10 @@ name = "works-net"
 version = "0.1.0"
 dependencies = [
  "rustls",
+ "serde_json",
  "ureq",
+ "works-core",
+ "works-keys",
  "zeroize",
 ]
 
