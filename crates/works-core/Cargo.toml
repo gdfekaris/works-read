@@ -11,3 +11,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# SQLite built from the crate's own source, so every build runs the same
+# engine. No extension loading and no network features.
+rusqlite = { version = "0.41.1", features = ["backup", "bundled", "limits"] }
+# Records keep a random identity that survives export and import.
+uuid = { version = "1.28.0", default-features = false, features = ["std", "v4"] }
+# The data file every record can be exported to and read back from.
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

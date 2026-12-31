@@ -34,6 +34,10 @@ criteria = "safe-to-deploy"
 version = "0.22.9"
 criteria = "safe-to-deploy"
 
+[[exemptions.cc]]
+version = "1.10.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.cfg-expr]]
 version = "0.20.10"
 criteria = "safe-to-deploy"
@@ -48,6 +52,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.field-offset]]
 version = "0.3.8"
+criteria = "safe-to-deploy"
+
+[[exemptions.find-msvc-tools]]
+version = "0.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.flume]]
@@ -142,6 +150,10 @@ criteria = "safe-to-deploy"
 version = "0.16.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.hashlink]]
+version = "0.12.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.indexmap]]
 version = "2.14.2"
 criteria = "safe-to-deploy"
@@ -164,6 +176,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.libc]]
 version = "0.2.190"
+criteria = "safe-to-deploy"
+
+[[exemptions.libsqlite3-sys]]
+version = "0.39.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.lock_api]]
@@ -202,6 +218,14 @@ criteria = "safe-to-deploy"
 version = "0.11.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.rsqlite-vfs]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.rusqlite]]
+version = "0.41.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.seccompiler]]
 version = "0.5.0"
 criteria = "safe-to-deploy"
@@ -212,6 +236,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.spin]]
 version = "0.9.9"
+criteria = "safe-to-deploy"
+
+[[exemptions.sqlite-wasm-rs]]
+version = "0.5.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.system-deps]]
@@ -240,6 +268,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.tracing]]
 version = "0.1.44"
+criteria = "safe-to-deploy"
+
+[[exemptions.uuid]]
+version = "1.28.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasm-bindgen]]
