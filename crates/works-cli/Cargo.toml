@@ -1,0 +1,18 @@
+[package]
+name = "works-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "works-read-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+works-core = { path = "../works-core", version = "0.1.0" }
