@@ -55,6 +55,27 @@ fn an_answer_becomes_a_form_for_the_owner_to_check() {
 }
 
 #[test]
+fn people_are_listed_by_role_however_the_model_ordered_them() {
+    let person = |role: &str, family: &str| json!({"role": role, "family_name": family, "given_names": null, "suffix": null});
+    let shuffled = changed(|answer| {
+        answer["people"] = json!([
+            person("afterword", "Abbot"),
+            person("introduction", "Varga"),
+            person("translator", "Reyes"),
+            person("author", "Okafor"),
+            person("translator", "Hale"),
+            person("author", "Lund"),
+        ]);
+    });
+    let form = Extracted::from_answer(&shuffled).unwrap().to_form();
+    let listed: Vec<&str> = form.people.iter().map(|p| p.family.as_str()).collect();
+    assert_eq!(
+        listed,
+        ["Okafor", "Lund", "Reyes", "Hale", "Varga", "Abbot"]
+    );
+}
+
+#[test]
 fn nothing_read_is_an_empty_form_not_an_error() {
     let nothing = changed(|answer| {
         for (_, value) in answer.as_object_mut().unwrap() {

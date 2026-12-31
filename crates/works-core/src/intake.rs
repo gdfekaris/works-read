@@ -65,17 +65,20 @@ several are listed, the one for the format photographed.";
 /// The words sent with the photos.
 pub const REQUEST: &str = "These photographs are all of the same book. Report what is printed.";
 
-/// The roles the model may give a person, as the answer spells them.
+/// The roles the model may give a person, as the answer spells them,
+/// in the order a draft lists them: the makers of the work, then those
+/// who prepared it, then those who wrote around it. Models read the
+/// same title page in different orders; the draft should not.
 const ROLES: [(&str, Role); 9] = [
     ("author", Role::Author),
+    ("writer", Role::Writer),
+    ("artist", Role::Artist),
     ("editor", Role::Editor),
     ("translator", Role::Translator),
     ("illustrator", Role::Illustrator),
     ("introduction", Role::Introduction),
     ("foreword", Role::Foreword),
     ("afterword", Role::Afterword),
-    ("writer", Role::Writer),
-    ("artist", Role::Artist),
 ];
 
 /// The text fields of an answer, as the answer names them, with the
@@ -322,9 +325,12 @@ impl Extracted {
             form.set(Field::Isbn, isbn.as_str());
         }
         if !self.people.is_empty() {
-            form.people = self
-                .people
-                .iter()
+            // By role in the order of ROLES, and within a role as read.
+            let place = |role: Role| ROLES.iter().position(|(_, r)| *r == role);
+            let mut people: Vec<&ExtractedPerson> = self.people.iter().collect();
+            people.sort_by_key(|person| place(person.role));
+            form.people = people
+                .into_iter()
                 .map(|person| {
                     let text = |part: &Option<Line>| {
                         part.as_ref().map_or(String::new(), ToString::to_string)
