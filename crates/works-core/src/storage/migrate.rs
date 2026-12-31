@@ -11,10 +11,10 @@ pub(crate) struct Migration {
     pub sql: &'static str,
 }
 
-/// Every schema change, in order. A step may be reshaped until the
-/// owner's real data first enters a database built with it. From then
-/// on it is never edited, reordered, or removed, only followed by a new
-/// one.
+/// Every schema change, in order. A step is never edited, reordered,
+/// or removed once real data has entered a database built with it,
+/// only followed by a new one. Step 1 has been in use since the first
+/// import of a real reading list, and a test holds it to its text.
 pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
     version: 1,
     sql: include_str!("migrations/0001_initial.sql"),
@@ -160,5 +160,25 @@ mod tests {
         assert!(run(&mut conn, BROKEN).is_err());
         assert_eq!(version(&conn).unwrap(), 1);
         assert_eq!(tables(&conn), ["a"]);
+    }
+
+    #[test]
+    fn released_steps_are_exactly_as_released() {
+        use sha2::{Digest, Sha256};
+        // The SHA-256 of each step's text as it was when real data
+        // first entered a database built with it. A change to a
+        // released step fails here: write a new step instead.
+        const RELEASED: &[(u32, &str)] = &[(
+            1,
+            "0313b89a99c882918a5b4c19ea1cf2b722ee0a7a3dafbcf54396e812baec2c71",
+        )];
+        for (version, expected) in RELEASED {
+            let step = MIGRATIONS.iter().find(|m| m.version == *version).unwrap();
+            let found: String = Sha256::digest(step.sql.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(&found, expected, "schema step {version} has been edited");
+        }
     }
 }
