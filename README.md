@@ -12,9 +12,11 @@ people, and categories are kept in order on pages of their own; and the
 list is written out as an OpenDocument, Word, or PDF document or as a
 data file that holds everything. A list kept by hand in an OpenDocument
 file can be imported from the command line. Adding books from photos is
-being built: the app can already hold an API key for it, encrypted
-under a passphrase, and keeps a monthly ceiling on what the model may
-cost, but nothing is sent anywhere yet. There is no release to install.
+being built: the app holds an API key for it, encrypted under a
+passphrase, keeps a monthly ceiling on what the model may cost, and can
+send the photos of one book to Claude and show what was read, as a
+trial that saves nothing. Drafting an entry from photos is next. There
+is no release to install.
 
 ## Building
 
@@ -122,7 +124,8 @@ folder the Flatpak uses; point it at another with `--data-dir`.
 | `works-core` | Everything about the reading list itself: the records, the database, backups, the data file, the citation formatter, the document import, and the document export. No user interface and no network. |
 | `works-keys` | The API key: the file it is saved in, encrypted under a passphrase, and the session that forgets it after fifteen minutes without use. |
 | `works-net` | The only code that touches the network: HTTPS to the Claude API and to Open Library, and the client for the Claude Messages API. |
-| `works-sandbox` | The limits the app and the command-line tool put on themselves at startup. |
+| `works-media` | Readying a photo to be sent: decoded within limits, turned upright, scaled down, and written again as a JPEG that holds only pixels. |
+| `works-sandbox` | The limits the app and the command-line tool put on themselves at startup, and the tighter ones for a thread that decodes a photo. |
 | `works-cli` | `works-read-cli`, a command-line front end to the core. |
 | `works-app` | The GTK application. |
 
@@ -137,8 +140,9 @@ little as possible. Each claim below says how to check it.
   graphics device, and nothing else. Check with
   `flatpak info --show-permissions io.github.gdfekaris.WorksRead`; CI
   fails if the set ever differs.
-- **The app makes no network connections yet,** and when it does they
-  can go to two hosts only: `api.anthropic.com` and `openlibrary.org`,
+- **The app connects only when you ask it to** (testing the key, or
+  sending photos you chose), and its connections can go to two hosts
+  only: `api.anthropic.com` and `openlibrary.org`,
   over HTTPS on port 443. The list is one constant, `HOSTS` in
   `crates/works-net/src/http.rs`, checked when a request is built and
   again on every request the HTTP library is about to send. Redirects
@@ -172,6 +176,24 @@ little as possible. Each claim below says how to check it.
   instruction, and the reply is text held to a schema, which the app
   checks and shows to you before anything is saved. A test lists the
   only fields a request may have.
+- **A photo leaves the computer as pixels alone.** Each one is decoded
+  and written again as a new JPEG, so where and with what it was taken
+  (EXIF, GPS, XMP, ICC, comments) is not sent; a test plants such data
+  and checks the result segment by segment (`crates/works-media`). Only
+  JPEG, PNG, and WebP are read, by decoders written in Rust, within
+  limits on file size and pixels checked before decoding.
+- **Photos are decoded on a confined thread** that can open no file,
+  make or use no socket, and write only to standard output and error
+  (`confine_thread` in `crates/works-sandbox`, tested in
+  `tests/confine.rs`).
+- **The app keeps no copy of a photo.** Photos are bytes in memory for
+  one request and are dropped when it ends; the types that hold them
+  print only their size.
+- **What a model says is only text.** A reply is read into a fixed
+  record, field by field, within the same limits as text you type; a
+  reply with anything else in it is refused whole
+  (`crates/works-core/src/intake.rs`). The request is fixed text and
+  the photos: nothing from your reading list is sent.
 - **Spending has a hard ceiling** (30 US dollars a month unless you
   change it). Before a request is sent, the most it could cost is added
   to the month's total in the database, and the request is refused if
