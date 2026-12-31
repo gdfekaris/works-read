@@ -17,7 +17,7 @@ pub use date::{Date, Timestamp, Year};
 pub use error::Error;
 pub use isbn::Isbn13;
 pub use kinds::{AttributeSource, Format, LegacyStatus, Rating, Role, WorkType};
-pub use storage::Database;
+pub use storage::{BackupOutcome, Database};
 pub use text::{Invalid, Line, Prose, Why};
 
 /// The app's version, as shown to the owner.

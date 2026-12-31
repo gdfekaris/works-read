@@ -25,6 +25,9 @@ pub enum Error {
     /// The reading list was last written by a newer version of the app.
     /// Opening it with this one could lose what the newer one added.
     NewerDatabase { found: u32, supported: u32 },
+    /// A backup was written but did not pass its checks, and was
+    /// discarded.
+    BackupFailed,
     /// The file's tables, indexes, or triggers are not the ones the app
     /// makes, so something else has changed it.
     UnexpectedSchema,
@@ -60,6 +63,7 @@ impl Error {
             Self::UnexpectedSchema => Some(
                 "Restore the newest file from the backups folder, or export from a copy you trust.",
             ),
+            Self::BackupFailed => Some("Check the disk for errors and free space, then try again."),
             Self::Database(_) | Self::NotOurs => None,
         }
     }
@@ -97,6 +101,9 @@ impl fmt::Display for Error {
                 f,
                 "The reading list was written by a newer works-read (its format is version {found}; this app knows up to {supported})."
             ),
+            Self::BackupFailed => f.write_str(
+                "A backup of the reading list did not pass its checks, so it was not kept.",
+            ),
             Self::UnexpectedSchema => f.write_str(
                 "The reading list's file has been changed by something other than works-read, so the app will not open it.",
             ),
@@ -112,6 +119,7 @@ impl std::error::Error for Error {
             Self::InUse
             | Self::NotOurs
             | Self::Damaged
+            | Self::BackupFailed
             | Self::NewerDatabase { .. }
             | Self::UnexpectedSchema => None,
         }

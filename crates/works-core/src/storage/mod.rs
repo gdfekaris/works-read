@@ -8,11 +8,14 @@ use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
 
-use crate::Error;
 use crate::paths::DataDir;
+use crate::{Error, Timestamp};
 use migrate::{MIGRATIONS, Migration};
 
+mod backup;
 mod migrate;
+
+pub use backup::BackupOutcome;
 
 /// Marks a SQLite file as a works-read reading list ("WKRD"), so the
 /// app never touches a database that belongs to something else.
@@ -32,30 +35,48 @@ pub struct Database {
 
 impl Database {
     /// Opens the reading list in `dir`, making it if it is not there.
-    pub fn open(dir: &DataDir) -> Result<Self, Error> {
+    ///
+    /// If the file was written by an older version of the app, a copy
+    /// of it as it stands goes to the backups folder before anything is
+    /// changed.
+    pub fn open(dir: &DataDir, now: Timestamp) -> Result<Self, Error> {
+        Self::open_with(dir, now, MIGRATIONS)
+    }
+
+    /// [`Database::open`] with a schema history of the caller's, so
+    /// that an upgrade can be tested before a second step exists.
+    pub(crate) fn open_with(
+        dir: &DataDir,
+        now: Timestamp,
+        migrations: &[Migration],
+    ) -> Result<Self, Error> {
         let conn = open_file(&dir.database())?;
-        Self::prepare(conn)
+        let stored = migrate::version(&conn)?;
+        if stored > 0 && stored < migrate::latest(migrations) {
+            backup::before_upgrade(&conn, dir, stored, now)?;
+        }
+        Self::prepare(conn, migrations)
     }
 
     /// A new, empty reading list held only in memory.
     pub fn open_in_memory() -> Result<Self, Error> {
-        Self::prepare(harden(Connection::open_in_memory()?)?)
+        Self::prepare(harden(Connection::open_in_memory()?)?, MIGRATIONS)
     }
 
     /// Checks the schema is what this build expects for the version the
     /// file records, upgrades it, and checks again.
-    fn prepare(mut conn: Connection) -> Result<Self, Error> {
+    fn prepare(mut conn: Connection, migrations: &[Migration]) -> Result<Self, Error> {
         // Before any upgrade: a trigger slipped into the file would
         // otherwise fire on the upgrade's own statements.
         let stored = migrate::version(&conn)?;
         if let Some(known) = usize::try_from(stored)
             .ok()
-            .and_then(|n| MIGRATIONS.get(..n))
+            .and_then(|n| migrations.get(..n))
         {
             verify_schema(&conn, known)?;
         }
-        migrate::run(&mut conn, MIGRATIONS)?;
-        verify_schema(&conn, MIGRATIONS)?;
+        migrate::run(&mut conn, migrations)?;
+        verify_schema(&conn, migrations)?;
         Ok(Self { conn })
     }
 
@@ -224,6 +245,11 @@ pub(crate) mod tests {
         DataDir::open(&temp_dir(name)).unwrap()
     }
 
+    /// 30 December 2026, 14:05:09 UTC.
+    pub(crate) fn now() -> Timestamp {
+        Timestamp::from_unix(1_798_639_509).unwrap()
+    }
+
     fn setting<T: rusqlite::types::FromSql>(db: &Database, name: &str) -> T {
         db.conn
             .pragma_query_value(None, name, |r| r.get(0))
@@ -233,7 +259,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_database_is_the_owners_alone() {
         let dir = temp_data("db-new");
-        let db = Database::open(&dir).unwrap();
+        let db = Database::open(&dir, now()).unwrap();
         db.check().unwrap();
         let mode = std::fs::metadata(dir.database())
             .unwrap()
@@ -247,9 +273,9 @@ pub(crate) mod tests {
     #[test]
     fn a_database_open_to_others_is_closed_to_them() {
         let dir = temp_data("db-wide");
-        drop(Database::open(&dir).unwrap());
+        drop(Database::open(&dir, now()).unwrap());
         std::fs::set_permissions(dir.database(), std::fs::Permissions::from_mode(0o644)).unwrap();
-        drop(Database::open(&dir).unwrap());
+        drop(Database::open(&dir, now()).unwrap());
         let mode = std::fs::metadata(dir.database())
             .unwrap()
             .permissions()
@@ -261,7 +287,7 @@ pub(crate) mod tests {
     #[test]
     fn the_safe_settings_are_on() {
         let dir = temp_data("db-settings");
-        let db = Database::open(&dir).unwrap();
+        let db = Database::open(&dir, now()).unwrap();
         assert_eq!(setting::<i64>(&db, "foreign_keys"), 1);
         assert_eq!(setting::<i64>(&db, "trusted_schema"), 0);
         assert_eq!(setting::<String>(&db, "journal_mode"), "delete");
@@ -381,7 +407,7 @@ pub(crate) mod tests {
     #[test]
     fn a_database_changed_outside_the_app_is_refused() {
         let dir = temp_data("db-tampered");
-        drop(Database::open(&dir).unwrap());
+        drop(Database::open(&dir, now()).unwrap());
         {
             let conn = Connection::open(dir.database()).unwrap();
             conn.execute_batch(
@@ -391,20 +417,23 @@ pub(crate) mod tests {
             )
             .unwrap();
         }
-        assert!(matches!(Database::open(&dir), Err(Error::UnexpectedSchema)));
+        assert!(matches!(
+            Database::open(&dir, now()),
+            Err(Error::UnexpectedSchema)
+        ));
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 
     #[test]
     fn a_database_from_a_newer_app_is_refused() {
         let dir = temp_data("db-newer");
-        drop(Database::open(&dir).unwrap());
+        drop(Database::open(&dir, now()).unwrap());
         {
             let conn = Connection::open(dir.database()).unwrap();
             conn.pragma_update(None, "user_version", 99).unwrap();
         }
         assert!(matches!(
-            Database::open(&dir),
+            Database::open(&dir, now()),
             Err(Error::NewerDatabase { found: 99, .. })
         ));
         std::fs::remove_dir_all(dir.path()).unwrap();
@@ -413,10 +442,10 @@ pub(crate) mod tests {
     #[test]
     fn a_second_opening_is_refused_while_the_first_is_open() {
         let dir = temp_data("db-twice");
-        let first = Database::open(&dir).unwrap();
-        assert!(matches!(Database::open(&dir), Err(Error::InUse)));
+        let first = Database::open(&dir, now()).unwrap();
+        assert!(matches!(Database::open(&dir, now()), Err(Error::InUse)));
         drop(first);
-        Database::open(&dir).unwrap();
+        Database::open(&dir, now()).unwrap();
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 
@@ -424,7 +453,7 @@ pub(crate) mod tests {
     fn a_file_that_is_not_a_database_is_refused() {
         let dir = temp_data("db-text");
         std::fs::write(dir.database(), "this is a letter, not a database, and long enough to be read as a header at all, which takes one hundred bytes.").unwrap();
-        assert!(matches!(Database::open(&dir), Err(Error::NotOurs)));
+        assert!(matches!(Database::open(&dir, now()), Err(Error::NotOurs)));
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 
@@ -436,13 +465,13 @@ pub(crate) mod tests {
             conn.execute_batch("CREATE TABLE recipes (name TEXT)")
                 .unwrap();
         }
-        assert!(matches!(Database::open(&dir), Err(Error::NotOurs)));
+        assert!(matches!(Database::open(&dir, now()), Err(Error::NotOurs)));
         {
             let conn = Connection::open(dir.database()).unwrap();
             conn.execute_batch("DROP TABLE recipes; PRAGMA application_id = 12345")
                 .unwrap();
         }
-        assert!(matches!(Database::open(&dir), Err(Error::NotOurs)));
+        assert!(matches!(Database::open(&dir, now()), Err(Error::NotOurs)));
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 
@@ -452,7 +481,7 @@ pub(crate) mod tests {
         let elsewhere = dir.path().join("elsewhere.sqlite");
         drop(Connection::open(&elsewhere).unwrap());
         std::os::unix::fs::symlink(&elsewhere, dir.database()).unwrap();
-        assert!(Database::open(&dir).is_err());
+        assert!(Database::open(&dir, now()).is_err());
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 }
