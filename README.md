@@ -5,13 +5,14 @@ article, film, or other work you have finished, stored as structured
 records and shown as MLA citations grouped by the year you finished each
 one.
 
-**State:** early development. The reading list can be stored, backed
-up, exported, and imported, and each work is turned into an MLA
-citation (seventh edition) by fixed rules. A list kept by hand in an
-OpenDocument file can be imported, and the list can be written out as
-an OpenDocument or Word document. All of this is driven from a
-command-line tool; the app itself still opens an empty window. There
-is no release to install.
+**State:** early development, usable by hand. The app shows the list
+by year as MLA citations (seventh edition), with search, sorting, and
+grouping; entries are added and corrected in a form; publishers,
+people, and categories are kept in order on pages of their own; and the
+list is written out as an OpenDocument, Word, or PDF document or as a
+data file that holds everything. A list kept by hand in an OpenDocument
+file can be imported from the command line. Adding books from photos is
+not built yet. There is no release to install.
 
 ## Building
 
@@ -150,6 +151,14 @@ little as possible. Each claim below says how to check it.
   connection at all and open no socket of any kind. `works-read-cli
   limits` prints what is in force, and `crates/works-cli/tests` runs the
   built program under those limits.
+- **Text from the list is never markup in the window.** Citations are
+  drawn by the app's own widget from spans of text, with italics given
+  as ranges (`crates/works-app/src/citation.rs`); the app builds no
+  Pango markup from data. Everything else is set on widgets as plain
+  text, with markup switched off before the text is given.
+- **Files are saved through the system's save dialog.** That is what
+  lets the Flatpak write where you choose with no permission to your
+  folders. Saved files are readable by you alone.
 - **The app never runs other programs** and never hands a file or an
   address to another application. Those calls are banned in `clippy.toml`
   and the ban is enforced by `cargo clippy`.
