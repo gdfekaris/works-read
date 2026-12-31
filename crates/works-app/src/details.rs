@@ -206,7 +206,7 @@ pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(
             &adw::Clamp::builder()
-                .maximum_size(640)
+                .maximum_size(700)
                 .child(&column)
                 .build(),
         )

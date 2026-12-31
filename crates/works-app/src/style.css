@@ -1,3 +1,10 @@
+/* Everything a size up, for reading at length. A popover takes it from
+   the window it belongs to; a tooltip is a window of its own. */
+window,
+tooltip {
+  font-size: 110%;
+}
+
 listview.entries {
   background: none;
 }

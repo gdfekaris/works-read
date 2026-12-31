@@ -216,7 +216,7 @@ pub fn page(years: &[Year], sender: &ComponentSender<App>) -> gtk::Widget {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(
             &adw::Clamp::builder()
-                .maximum_size(680)
+                .maximum_size(750)
                 .child(&column)
                 .build(),
         )

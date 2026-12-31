@@ -881,8 +881,8 @@ impl SimpleComponent for App {
     fn init_root() -> Self::Root {
         adw::ApplicationWindow::builder()
             .title("works-read")
-            .default_width(1080)
-            .default_height(760)
+            .default_width(1190)
+            .default_height(836)
             .width_request(360)
             .height_request(360)
             .build()
@@ -1064,7 +1064,7 @@ impl SimpleComponent for App {
         let search_bar = gtk::SearchBar::builder()
             .child(
                 &adw::Clamp::builder()
-                    .maximum_size(520)
+                    .maximum_size(570)
                     .child(&search_entry)
                     .build(),
             )

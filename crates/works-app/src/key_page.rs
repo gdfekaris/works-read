@@ -293,7 +293,7 @@ pub fn page(
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(
             &adw::Clamp::builder()
-                .maximum_size(680)
+                .maximum_size(750)
                 .child(&column)
                 .build(),
         )
