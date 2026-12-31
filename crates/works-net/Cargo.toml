@@ -1,0 +1,18 @@
+[package]
+name = "works-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The one HTTP client. Without its defaults it brings no root store and
+# no crypto provider; the app supplies both.
+ureq = { version = "3.5.0", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
+zeroize = "1.9.1"

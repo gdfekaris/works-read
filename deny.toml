@@ -24,8 +24,11 @@ unused-allowed-license = "allow"
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# The app makes no connections yet, so no HTTP, socket, or TLS crate may
-# appear anywhere in the dependency graph.
+# The app's only connections are HTTPS requests to its two hosts, made
+# by ureq over rustls with ring, inside the network crate. No other
+# HTTP, socket, or TLS crate may appear anywhere in the dependency
+# graph, and the approved ones only where the network crate pulls them
+# in.
 deny = [
     # HTTP clients and servers
     { name = "reqwest" },
@@ -33,7 +36,7 @@ deny = [
     { name = "hyper-util" },
     { name = "h2" },
     { name = "h3" },
-    { name = "ureq" },
+    { name = "ureq", wrappers = ["works-net"], reason = "the one approved HTTP client, for the network crate only" },
     { name = "curl" },
     { name = "curl-sys" },
     { name = "isahc" },
@@ -56,9 +59,10 @@ deny = [
     { name = "hickory-resolver" },
     { name = "hickory-proto" },
     # TLS
-    { name = "rustls" },
-    { name = "rustls-webpki" },
-    { name = "ring" },
+    { name = "rustls", wrappers = ["ureq", "works-net"], reason = "the one approved TLS library, through the HTTP client only" },
+    { name = "rustls-webpki", wrappers = ["rustls"], reason = "rustls's certificate checks" },
+    { name = "ring", wrappers = ["rustls", "rustls-webpki"], reason = "rustls's approved crypto provider" },
+    # Only the root certificates embedded in the network crate are trusted.
     { name = "webpki-roots" },
     { name = "webpki-root-certs" },
     { name = "rustls-native-certs" },
@@ -82,6 +86,11 @@ features = [
     # Relm4 pulls in tokio for its async runtime; its networking must
     # stay off.
     { name = "tokio", deny = ["net", "full"] },
+    # ureq's own TLS defaults bring other root stores and crypto
+    # providers, and SOCKS and system proxies would route around the
+    # host check.
+    { name = "ureq", deny = ["rustls", "rustls-webpki-roots", "native-tls", "native-tls-no-default", "native-tls-webpki-roots", "platform-verifier", "socks-proxy", "win-system-proxy", "cookies"] },
+    { name = "rustls", deny = ["aws-lc-rs", "aws_lc_rs", "fips", "prefer-post-quantum"] },
 ]
 
 [sources]
