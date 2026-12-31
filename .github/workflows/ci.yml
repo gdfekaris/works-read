@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Format, supply chain, core tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny, cargo-audit, and cargo-vet
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          # Pinned, so a new release of a checker changes the checks only
+          # when its version is moved here.
+          tool: cargo-deny@0.20.2,cargo-audit@0.22.2,cargo-vet@0.10.2
+      - run: cargo fmt --all --check
+      - run: cargo deny check
+      - run: cargo audit
+      # Every crate must be audited, by us or by an organisation whose
+      # audits are imported, or be listed as accepted as it was.
+      - run: cargo vet --locked
+      - name: Clippy on crates that need no GTK
+        run: cargo clippy --locked -p works-core -p works-cli --all-targets -- -D warnings
+      - name: Test crates that need no GTK
+        run: cargo test --locked -p works-core -p works-cli
