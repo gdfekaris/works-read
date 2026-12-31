@@ -16,3 +16,10 @@ listview.entries > row {
 .details-citation {
   font-size: 1.05em;
 }
+
+/* What the form has to say about what was typed. */
+.form-message {
+  padding: 10px 14px;
+  background-color: alpha(@warning_bg_color, 0.25);
+  border-bottom: 1px solid alpha(@warning_bg_color, 0.6);
+}

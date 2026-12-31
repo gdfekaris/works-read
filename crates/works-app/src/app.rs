@@ -6,14 +6,16 @@ use std::time::SystemTime;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use relm4::{ComponentParts, ComponentSender, SimpleComponent};
+use works_core::library::form::{Field, ReadingForm, WorkForm};
 use works_core::library::view::{self, Grouping, Options, Order};
 use works_core::mla::{Citation, Style, cite, clipboard_html, clipboard_text};
 use works_core::paths::DataDir;
-use works_core::{Database, Entry, ReadingId, Timestamp, Year};
+use works_core::{Database, Entry, ReadingId, Timestamp, WorkId, WorkType, Year};
 use works_sandbox::Enforced;
 
 use crate::citation::CitationText;
 use crate::details;
+use crate::form::{FormView, Purpose};
 use crate::list::{List, Row};
 
 /// Which of the limits the app puts on itself at startup the kernel
@@ -96,6 +98,17 @@ pub enum Msg {
     ShowTrash,
     EmptyTrash,
     About,
+    /// Open the form for a new entry.
+    Add,
+    /// Open the form on the selected entry.
+    Edit,
+    FormSave,
+    /// Clear an entry's review mark and keep its wording as it is.
+    FormKeepAsWritten,
+    FormCancel,
+    /// The button on the form's message: add a reading of the work
+    /// already on the list, in place of a second copy of it.
+    FormAddReading,
     /// Development only: choose by place in a menu or in the list.
     #[cfg(feature = "preview")]
     PreviewGroup(usize),
@@ -103,6 +116,8 @@ pub enum Msg {
     PreviewOrder(usize),
     #[cfg(feature = "preview")]
     PreviewSelect(usize),
+    #[cfg(feature = "preview")]
+    PreviewFormEnd,
 }
 
 /// What each choice of grouping and order is called in the menus, in
@@ -143,6 +158,22 @@ pub struct App {
     toasts: adw::ToastOverlay,
     /// The trash's window while it is open, and the rows in it.
     trash: Option<(adw::Dialog, gtk::ListBox)>,
+    /// The form while it is open.
+    form: Option<OpenForm>,
+    /// The buttons shown above the form in place of the entry's own.
+    form_buttons: gtk::Box,
+    keep_button: gtk::Button,
+}
+
+/// The form on screen and what it is for.
+struct OpenForm {
+    view: FormView,
+    /// The entry being corrected; nothing for a new entry.
+    editing: Option<ReadingId>,
+    /// A work already on the list that the new entry looks like. Set
+    /// when the owner has been warned, so that saving again adds the
+    /// entry all the same.
+    looks_like: Option<WorkId>,
 }
 
 fn now() -> Timestamp {
@@ -288,6 +319,10 @@ impl App {
     /// Shows the selected entry's page, or the page that asks for a
     /// selection.
     fn show_entry(&mut self) {
+        // While the form is open it has the pane.
+        if self.form.is_some() {
+            return;
+        }
         let page = self.selected.and_then(|id| self.entry(id)).map(|entry| {
             let readings: Vec<&works_core::Reading> = self
                 .entries
@@ -310,6 +345,135 @@ impl App {
                 );
                 self.entry_page.set_child(Some(&ask));
                 self.split.set_show_content(false);
+            }
+        }
+    }
+
+    /// Opens the form: on the selected entry, or empty for a new one.
+    fn open_form(&mut self, editing: Option<ReadingId>, sender: &ComponentSender<Self>) {
+        let today = now().date();
+        let entry = editing.and_then(|id| self.entry(id)).cloned();
+        let (purpose_text, work, reading) = match &entry {
+            Some(entry) => {
+                let mut work = WorkForm::from_details(&entry.work.details);
+                // An entry kept as written is corrected by filling in
+                // its fields: the old wording is shown above the form,
+                // and saving drops it and the mark.
+                let written = entry
+                    .work
+                    .details
+                    .citation_override
+                    .as_ref()
+                    .filter(|_| entry.work.details.needs_review)
+                    .map(ToString::to_string);
+                if written.is_some() {
+                    work.set(Field::CiteAs, "");
+                }
+                work.needs_review = false;
+                (
+                    written,
+                    work,
+                    ReadingForm::from_details(&entry.reading.details),
+                )
+            }
+            None => (
+                None,
+                WorkForm::new(WorkType::Book),
+                ReadingForm::today(today),
+            ),
+        };
+        let purpose = match (&entry, &purpose_text) {
+            (None, _) => Purpose::Add,
+            (Some(_), Some(written)) => Purpose::Review { written },
+            (Some(_), None) => Purpose::Edit,
+        };
+        let answer = sender.clone();
+        let view = FormView::new(&purpose, &work, &reading, move || {
+            answer.input(Msg::FormAddReading);
+        });
+        self.keep_button
+            .set_visible(matches!(purpose, Purpose::Review { .. }));
+        self.entry_page.set_child(Some(&view.root));
+        self.entry_buttons.set_visible(false);
+        self.form_buttons.set_visible(true);
+        self.form = Some(OpenForm {
+            view,
+            editing: editing.filter(|_| entry.is_some()),
+            looks_like: None,
+        });
+        self.split.set_show_content(true);
+    }
+
+    /// Closes the form and shows `select`, or whatever was selected.
+    fn close_form(&mut self, select: Option<ReadingId>) {
+        self.form = None;
+        self.form_buttons.set_visible(false);
+        self.entry_buttons.set_visible(true);
+        if select.is_some() {
+            self.selected = select;
+        }
+        self.load();
+        self.fill_years();
+        self.refresh();
+        if self.selected.is_some() {
+            self.split.set_show_content(true);
+        }
+    }
+
+    /// Saves what the form holds. Says on the form what is wrong, if
+    /// something is, and changes nothing then.
+    fn save_form(&mut self) {
+        let (Some(db), Some(open)) = (&self.db, &mut self.form) else {
+            return;
+        };
+        let (work, reading) = open.view.read();
+        let details = match work.to_details() {
+            Ok(details) => details,
+            Err(invalid) => return open.view.say(&invalid.to_string(), None),
+        };
+        let old = open
+            .editing
+            .and_then(|id| self.entries.iter().find(|e| e.reading.id == id));
+        let read = match reading.to_details(old.map(|entry| &entry.reading.details)) {
+            Ok(read) => read,
+            Err(invalid) => return open.view.say(&invalid.to_string(), None),
+        };
+        let saved = match old {
+            Some(entry) => db
+                .update_work(entry.work.id, &details, now())
+                .and_then(|()| db.update_reading(entry.reading.id, &read, now()))
+                .map(|()| entry.reading.id),
+            None => {
+                // A work that looks like one already listed is asked
+                // about once; saving again adds it all the same.
+                if open.looks_like.is_none() {
+                    match db.possible_duplicates(&details) {
+                        Ok(found) => {
+                            if let Some(first) = found.first() {
+                                open.looks_like = Some(first.id);
+                                return open.view.say(
+                                    "A work with this title and author, or this ISBN, is already \
+                                     on the list. Save again to add it as a separate work.",
+                                    Some("Add a Reading of It Instead"),
+                                );
+                            }
+                        }
+                        Err(problem) => return open.view.say(&explain(&problem), None),
+                    }
+                }
+                db.add_entry(&details, &read, now())
+                    .map(|(_, reading)| reading)
+            }
+        };
+        match saved {
+            Ok(reading) => {
+                self.close_form(Some(reading));
+                self.say("Saved.");
+            }
+            Err(problem) => {
+                if let Some(open) = &self.form {
+                    open.view.say(&explain(&problem), None);
+                }
             }
         }
     }
@@ -632,6 +796,13 @@ impl SimpleComponent for App {
         // The list's side of the window.
         let title = adw::WindowTitle::new("works-read", "");
         let list_header = adw::HeaderBar::builder().title_widget(&title).build();
+        let add = gtk::Button::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("Add an Entry")
+            .build();
+        let s = sender.clone();
+        add.connect_clicked(move |_| s.input(Msg::Add));
+        list_header.pack_start(&add);
         list_header.pack_start(&search_button);
         list_header.pack_end(&main_menu);
         list_header.pack_end(&view_menu);
@@ -656,11 +827,40 @@ impl SimpleComponent for App {
             .build();
         let s = sender.clone();
         delete.connect_clicked(move |_| s.input(Msg::DeleteSelected));
+        let edit = gtk::Button::builder()
+            .icon_name("document-edit-symbolic")
+            .tooltip_text("Correct This Entry")
+            .build();
+        let s = sender.clone();
+        edit.connect_clicked(move |_| s.input(Msg::Edit));
         let entry_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        entry_buttons.append(&edit);
         entry_buttons.append(&copy);
         entry_buttons.append(&delete);
+        // The form's own buttons, shown in their place while it is open.
+        let cancel = gtk::Button::with_label("Cancel");
+        let s = sender.clone();
+        cancel.connect_clicked(move |_| s.input(Msg::FormCancel));
+        let keep_button = gtk::Button::builder()
+            .label("Keep as Written")
+            .tooltip_text("Clear the review mark and leave the citation as it is")
+            .build();
+        let s = sender.clone();
+        keep_button.connect_clicked(move |_| s.input(Msg::FormKeepAsWritten));
+        let save = gtk::Button::builder()
+            .label("Save")
+            .css_classes(["suggested-action"])
+            .build();
+        let s = sender.clone();
+        save.connect_clicked(move |_| s.input(Msg::FormSave));
+        let form_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        form_buttons.append(&cancel);
+        form_buttons.append(&keep_button);
+        form_buttons.append(&save);
+        form_buttons.set_visible(false);
         let entry_header = adw::HeaderBar::builder().show_title(false).build();
         entry_header.pack_end(&entry_buttons);
+        entry_header.pack_end(&form_buttons);
         let entry_page = adw::Bin::new();
         let entry_side = adw::ToolbarView::new();
         entry_side.add_top_bar(&entry_header);
@@ -719,6 +919,9 @@ impl SimpleComponent for App {
             years,
             toasts,
             trash: None,
+            form: None,
+            form_buttons,
+            keep_button,
         };
         #[cfg(feature = "preview")]
         let started = std::time::Instant::now();
@@ -784,6 +987,17 @@ impl SimpleComponent for App {
                 }
             }
             Msg::Selected(reading) => {
+                // Choosing another entry leaves the form, saving
+                // nothing; choosing none leaves it open.
+                if self.form.is_some() {
+                    if reading.is_none() {
+                        return;
+                    }
+                    self.form = None;
+                    self.form_buttons.set_visible(false);
+                    self.entry_buttons.set_visible(true);
+                    self.selected = None;
+                }
                 if self.selected != reading {
                     self.selected = reading;
                     self.show_entry();
@@ -793,8 +1007,69 @@ impl SimpleComponent for App {
                 }
             }
             Msg::Closed => {
+                // Going back from the form leaves it, saving nothing.
+                self.form = None;
+                self.form_buttons.set_visible(false);
+                self.entry_buttons.set_visible(true);
                 self.selected = None;
                 self.list.unselect();
+                self.show_entry();
+            }
+            Msg::Add => {
+                if self.db.is_some() {
+                    self.open_form(None, &sender);
+                }
+            }
+            Msg::Edit => {
+                if self.selected.is_some() {
+                    self.open_form(self.selected, &sender);
+                }
+            }
+            Msg::FormSave => self.save_form(),
+            Msg::FormCancel => {
+                if self.form.is_some() {
+                    self.close_form(None);
+                }
+            }
+            Msg::FormKeepAsWritten => {
+                let entry = self
+                    .form
+                    .as_ref()
+                    .and_then(|open| open.editing)
+                    .and_then(|id| self.entry(id))
+                    .cloned();
+                if let (Some(db), Some(entry)) = (&self.db, entry) {
+                    let mut details = entry.work.details.clone();
+                    details.needs_review = false;
+                    match db.update_work(entry.work.id, &details, now()) {
+                        Ok(()) => {
+                            self.close_form(Some(entry.reading.id));
+                            self.say("Kept as written.");
+                        }
+                        Err(problem) => self.problem(&problem),
+                    }
+                }
+            }
+            Msg::FormAddReading => {
+                let (Some(db), Some(open)) = (&self.db, &self.form) else {
+                    return;
+                };
+                let Some(work) = open.looks_like else { return };
+                let (_, reading) = open.view.read();
+                let added = reading
+                    .to_details(None)
+                    .map_err(|invalid| invalid.to_string())
+                    .and_then(|read| {
+                        db.add_reading(work, &read, now())
+                            .map_err(|problem| explain(&problem))
+                    });
+                match added {
+                    Ok(reading) => {
+                        self.close_form(Some(reading));
+                        self.say("Added another reading of it.");
+                    }
+                    Err(why) => open.view.say(&why, None),
+                }
             }
             Msg::CopySelected => {
                 let citation = self
@@ -869,6 +1144,12 @@ impl SimpleComponent for App {
                 self.selected = self.shown().get(index).map(|entry| entry.reading.id);
                 self.refresh();
                 self.split.set_show_content(self.selected.is_some());
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewFormEnd => {
+                if let Some(open) = &self.form {
+                    open.view.scroll_to_end();
+                }
             }
             Msg::About => {
                 let about = adw::AboutDialog::builder()

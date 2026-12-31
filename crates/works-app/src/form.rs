@@ -1,0 +1,555 @@
+//! The form for adding or correcting an entry. It only shows fields
+//! and collects what is typed; which fields a kind of work has, and
+//! whether what was typed is valid, is `works-core`'s to say.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use works_core::library::form::{Field, PersonEntry, ReadingForm, WorkForm, fields, usual_roles};
+use works_core::{Format, Role, WorkType};
+
+use crate::citation::CitationText;
+
+/// Every text field the form can show, in the order shown. Which of
+/// them a kind of work has is asked of the core.
+const TEXT_FIELDS: &[Field] = &[
+    Field::Title,
+    Field::Subtitle,
+    Field::PartOf,
+    Field::Number,
+    Field::Location,
+    Field::Publisher,
+    Field::PublisherShort,
+    Field::City,
+    Field::Published,
+    Field::FirstPublished,
+    Field::Accessed,
+    Field::Edition,
+    Field::Volume,
+    Field::Series,
+    Field::Medium,
+    Field::Isbn,
+    Field::Language,
+    Field::PageCount,
+    Field::Categories,
+    Field::CiteAs,
+];
+
+const KIND_NAMES: &[(&str, WorkType)] = &[
+    ("Book", WorkType::Book),
+    ("Article", WorkType::Article),
+    ("Essay", WorkType::Essay),
+    ("Story", WorkType::Story),
+    ("Poem", WorkType::Poem),
+    ("Film", WorkType::Film),
+    ("Performance", WorkType::Performance),
+    ("Television", WorkType::Television),
+    ("Recording", WorkType::Recording),
+    ("Web page", WorkType::Web),
+    ("Other", WorkType::Other),
+];
+
+const FORMAT_NAMES: &[(&str, Format)] = &[
+    ("Print", Format::Print),
+    ("E-book", Format::Ebook),
+    ("Audiobook", Format::Audiobook),
+];
+
+const ROLE_NAMES: &[(&str, Role)] = &[
+    ("Author", Role::Author),
+    ("Editor", Role::Editor),
+    ("Translator", Role::Translator),
+    ("Illustrator", Role::Illustrator),
+    ("Introduction by", Role::Introduction),
+    ("Narrator", Role::Narrator),
+    ("Director", Role::Director),
+    ("Performer", Role::Performer),
+    ("Writer (comic)", Role::Writer),
+    ("Artist (comic)", Role::Artist),
+    ("Penciller", Role::Penciller),
+    ("Inker", Role::Inker),
+    ("Colorist", Role::Colorist),
+    ("Letterer", Role::Letterer),
+];
+
+const RATING_NAMES: &[&str] = &["No rating", "★", "★★", "★★★", "★★★★", "★★★★★"];
+
+/// A row to type one line into. Its label is shown as it is.
+fn entry_row(label: &str, text: &str) -> adw::EntryRow {
+    let row = adw::EntryRow::builder().use_markup(false).build();
+    row.set_title(label);
+    row.set_text(text);
+    row
+}
+
+/// A box to type several lines into, with a caption above it.
+fn notes_box(caption: &str, text: &str) -> (gtk::Box, gtk::TextView) {
+    let view = gtk::TextView::builder()
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .top_margin(8)
+        .bottom_margin(8)
+        .left_margin(10)
+        .right_margin(10)
+        .height_request(72)
+        .css_classes(["card"])
+        .build();
+    view.buffer().set_text(text);
+    let holder = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    holder.append(
+        &gtk::Label::builder()
+            .label(caption)
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .build(),
+    );
+    holder.append(&view);
+    (holder, view)
+}
+
+fn text_of(view: &gtk::TextView) -> String {
+    let buffer = view.buffer();
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+        .into()
+}
+
+/// The widgets of one person on the form.
+struct PersonRow {
+    row: gtk::Box,
+    role: gtk::DropDown,
+    family: gtk::Entry,
+    given: gtk::Entry,
+    suffix: gtk::Entry,
+}
+
+fn person_row(person: &PersonEntry) -> (PersonRow, gtk::Button) {
+    let names: Vec<&str> = ROLE_NAMES.iter().map(|(name, _)| *name).collect();
+    let role = gtk::DropDown::from_strings(&names);
+    let at = ROLE_NAMES
+        .iter()
+        .position(|(_, role)| *role == person.role)
+        .and_then(|index| u32::try_from(index).ok());
+    role.set_selected(at.unwrap_or(0));
+    let entry = |hint: &str, text: &str, chars: i32, grow: bool| {
+        gtk::Entry::builder()
+            .placeholder_text(hint)
+            .text(text)
+            .width_chars(chars)
+            .hexpand(grow)
+            .build()
+    };
+    let family = entry("Family name, or the whole name", &person.family, 16, true);
+    let given = entry("Given names", &person.given, 12, true);
+    let suffix = entry("Jr.", &person.suffix, 4, false);
+    let remove = gtk::Button::builder()
+        .icon_name("list-remove-symbolic")
+        .tooltip_text("Remove This Person")
+        .css_classes(["flat"])
+        .build();
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(8)
+        .margin_end(8)
+        .build();
+    row.append(&role);
+    row.append(&family);
+    row.append(&given);
+    row.append(&suffix);
+    row.append(&remove);
+    (
+        PersonRow {
+            row,
+            role,
+            family,
+            given,
+            suffix,
+        },
+        remove,
+    )
+}
+
+/// The form on screen.
+pub struct FormView {
+    pub root: gtk::Widget,
+    /// The form as it was opened, which carries through whatever the
+    /// form does not show.
+    opened: WorkForm,
+    kind: adw::ComboRow,
+    format: adw::ComboRow,
+    text: Vec<(Field, adw::EntryRow)>,
+    work_notes: gtk::TextView,
+    people: Rc<RefCell<Vec<PersonRow>>>,
+    finished: adw::EntryRow,
+    rating: adw::ComboRow,
+    reading_notes: gtk::TextView,
+    /// Where a problem with what was typed, or a warning, is said,
+    /// with a button when the owner has something to decide.
+    message: gtk::Box,
+    message_text: gtk::Label,
+    message_button: gtk::Button,
+    /// The group the work's rows are in, and the row for its form.
+    about: adw::PreferencesGroup,
+    #[cfg(feature = "preview")]
+    scrolled: gtk::ScrolledWindow,
+}
+
+/// What the top of the form says and offers.
+pub enum Purpose<'a> {
+    /// A new entry.
+    Add,
+    /// Correcting an entry.
+    Edit,
+    /// Correcting an entry kept as written from the old list, whose
+    /// wording there is shown above the form.
+    Review { written: &'a str },
+}
+
+impl FormView {
+    /// Builds the form. `on_message_button` is called when the button
+    /// on the form's message is pressed, which is how the owner
+    /// answers a warning.
+    pub fn new(
+        purpose: &Purpose<'_>,
+        work: &WorkForm,
+        reading: &ReadingForm,
+        on_message_button: impl Fn() + 'static,
+    ) -> Self {
+        let column = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(18)
+            .margin_top(12)
+            .margin_bottom(24)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+
+        // Shown at once, with no animation, so that a problem with
+        // what was typed is never missed.
+        let message_text = gtk::Label::builder()
+            .use_markup(false)
+            .wrap(true)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        let message_button = gtk::Button::new();
+        message_button.set_valign(gtk::Align::Center);
+        message_button.connect_clicked(move |_| on_message_button());
+        let message = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .css_classes(["form-message"])
+            .visible(false)
+            .build();
+        message.append(&message_text);
+        message.append(&message_button);
+
+        if let Purpose::Review { written } = purpose {
+            let old = adw::PreferencesGroup::builder()
+                .title("As Written in the Old List")
+                .description("Fill in the fields from this. Saving replaces it with the citation made from the fields.")
+                .build();
+            let text = CitationText::new();
+            text.set(&works_core::mla::Citation::from_marked(written));
+            text.set_margin_top(10);
+            text.set_margin_bottom(10);
+            text.set_margin_start(12);
+            text.set_margin_end(12);
+            let card = adw::Bin::builder()
+                .child(&text)
+                .css_classes(["card"])
+                .build();
+            old.add(&card);
+            column.append(&old);
+        }
+
+        // What kind of thing it is decides which fields are shown.
+        let about = adw::PreferencesGroup::builder().title("The Work").build();
+        let kind_names: Vec<&str> = KIND_NAMES.iter().map(|(name, _)| *name).collect();
+        let kind = adw::ComboRow::builder()
+            .title("Kind")
+            .model(&gtk::StringList::new(&kind_names))
+            .build();
+        let at = KIND_NAMES.iter().position(|(_, k)| *k == work.kind);
+        kind.set_selected(at.and_then(|i| u32::try_from(i).ok()).unwrap_or(0));
+        about.add(&kind);
+        let format_names: Vec<&str> = FORMAT_NAMES.iter().map(|(name, _)| *name).collect();
+        let format = adw::ComboRow::builder()
+            .title("Form")
+            .model(&gtk::StringList::new(&format_names))
+            .build();
+        let at = FORMAT_NAMES.iter().position(|(_, f)| *f == work.format);
+        format.set_selected(at.and_then(|i| u32::try_from(i).ok()).unwrap_or(0));
+
+        // The rows are put in the group, in the order the kind of work
+        // has them, once the form is whole.
+        let text: Vec<(Field, adw::EntryRow)> = TEXT_FIELDS
+            .iter()
+            .map(|field| (*field, entry_row(field.label(work.kind), work.get(*field))))
+            .collect();
+        column.append(&about);
+
+        // The people, in the order printed on the work.
+        let people_group = adw::PreferencesGroup::builder()
+            .title("People")
+            .description("In the order printed on the work. For an organisation or a single name, leave the given names empty.")
+            .build();
+        let people_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let people: Rc<RefCell<Vec<PersonRow>>> = Rc::default();
+        let add_person = {
+            let (people, list) = (people.clone(), people_list.clone());
+            Rc::new(move |person: &PersonEntry| {
+                let (row, remove) = person_row(person);
+                list.append(&row.row);
+                let (people_for_remove, list_for_remove, widget) =
+                    (people.clone(), list.clone(), row.row.clone());
+                remove.connect_clicked(move |_| {
+                    people_for_remove
+                        .borrow_mut()
+                        .retain(|person| person.row != widget);
+                    // The list wraps each row in one of its own.
+                    if let Some(wrapper) = widget.parent() {
+                        list_for_remove.remove(&wrapper);
+                    }
+                });
+                people.borrow_mut().push(row);
+            })
+        };
+        for person in &work.people {
+            add_person(person);
+        }
+        let another = gtk::Button::builder()
+            .label("Add a Person")
+            .halign(gtk::Align::Start)
+            .margin_top(8)
+            .build();
+        {
+            let (add_person, kind) = (add_person.clone(), kind.clone());
+            another.connect_clicked(move |_| {
+                let kind = KIND_NAMES
+                    .get(kind.selected() as usize)
+                    .map_or(WorkType::Book, |(_, kind)| *kind);
+                add_person(&PersonEntry::new(usual_roles(kind)[0]));
+            });
+        }
+        people_group.add(&people_list);
+        people_group.add(&another);
+        column.append(&people_group);
+
+        let (work_notes_box, work_notes) = notes_box("Notes on the work", work.get(Field::Notes));
+        column.append(&work_notes_box);
+
+        // The reading: when it was finished, and what the owner made
+        // of it.
+        let read = adw::PreferencesGroup::builder()
+            .title("This Reading")
+            .build();
+        let finished = entry_row(
+            "Finished (a date, YYYY-MM-DD, or only the year)",
+            &reading.finished,
+        );
+        read.add(&finished);
+        let rating = adw::ComboRow::builder()
+            .title("Rating")
+            .model(&gtk::StringList::new(RATING_NAMES))
+            .build();
+        rating.set_selected(u32::from(reading.rating.unwrap_or(0).min(5)));
+        read.add(&rating);
+        column.append(&read);
+        let (reading_notes_box, reading_notes) = notes_box("Notes on this reading", &reading.notes);
+        column.append(&reading_notes_box);
+
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(
+                &adw::Clamp::builder()
+                    .maximum_size(680)
+                    .child(&column)
+                    .build(),
+            )
+            .vexpand(true)
+            .build();
+        let form = Self {
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(),
+            opened: work.clone(),
+            kind,
+            format,
+            text,
+            work_notes,
+            people,
+            finished,
+            rating,
+            reading_notes,
+            message,
+            message_text,
+            message_button,
+            about,
+            #[cfg(feature = "preview")]
+            scrolled: scrolled.clone(),
+        };
+        form.show_fields_for(work.kind);
+        {
+            // Choosing another kind shows that kind's fields. Nothing
+            // typed is lost: a field out of sight keeps its text.
+            let rows: Vec<(Field, adw::EntryRow)> = form.text.clone();
+            let (format_row, about) = (form.format.clone(), form.about.clone());
+            form.kind.connect_selected_notify(move |kind| {
+                let kind = KIND_NAMES
+                    .get(kind.selected() as usize)
+                    .map_or(WorkType::Book, |(_, kind)| *kind);
+                show_fields(&about, &rows, &format_row, kind);
+            });
+        }
+
+        if let Some(root) = form.root.downcast_ref::<gtk::Box>() {
+            root.append(&form.message);
+            root.append(&scrolled);
+        }
+        form
+    }
+
+    fn show_fields_for(&self, kind: WorkType) {
+        show_fields(&self.about, &self.text, &self.format, kind);
+    }
+
+    fn chosen_kind(&self) -> WorkType {
+        KIND_NAMES
+            .get(self.kind.selected() as usize)
+            .map_or(WorkType::Book, |(_, kind)| *kind)
+    }
+
+    /// What has been typed.
+    pub fn read(&self) -> (WorkForm, ReadingForm) {
+        let mut work = self.opened.clone();
+        work.kind = self.chosen_kind();
+        work.format = FORMAT_NAMES
+            .get(self.format.selected() as usize)
+            .map_or(Format::Print, |(_, format)| *format);
+        for (field, row) in &self.text {
+            work.set(*field, &row.text());
+        }
+        work.set(Field::Notes, &text_of(&self.work_notes));
+        work.people = self
+            .people
+            .borrow()
+            .iter()
+            .map(|person| PersonEntry {
+                role: ROLE_NAMES
+                    .get(person.role.selected() as usize)
+                    .map_or(Role::Author, |(_, role)| *role),
+                family: person.family.text().into(),
+                given: person.given.text().into(),
+                suffix: person.suffix.text().into(),
+            })
+            .collect();
+        let reading = ReadingForm {
+            finished: self.finished.text().into(),
+            rating: u8::try_from(self.rating.selected())
+                .ok()
+                .filter(|stars| *stars > 0),
+            notes: text_of(&self.reading_notes),
+        };
+        (work, reading)
+    }
+
+    /// Development only: shows the end of the form.
+    #[cfg(feature = "preview")]
+    pub fn scroll_to_end(&self) {
+        let adjustment = self.scrolled.vadjustment();
+        adjustment.set_value(adjustment.upper());
+    }
+
+    /// Says something at the top of the form, with a button if the
+    /// owner has something to decide.
+    pub fn say(&self, text: &str, button: Option<&str>) {
+        self.message_text.set_label(text);
+        self.message_button.set_visible(button.is_some());
+        if let Some(label) = button {
+            self.message_button.set_label(label);
+        }
+        self.message.set_visible(true);
+    }
+}
+
+/// Puts the rows a kind of work has into the group, in that kind's
+/// order and under that kind's names for them. A field the kind does
+/// not have is still shown, after the others, if it holds something:
+/// nothing recorded is ever out of reach.
+fn show_fields(
+    about: &adw::PreferencesGroup,
+    rows: &[(Field, adw::EntryRow)],
+    format: &adw::ComboRow,
+    kind: WorkType,
+) {
+    for (_, row) in rows {
+        if row.parent().is_some() {
+            about.remove(row);
+        }
+    }
+    if format.parent().is_some() {
+        about.remove(format);
+    }
+    let shown = fields(kind);
+    for field in &shown {
+        if *field == Field::Format {
+            about.add(format);
+        } else if let Some((_, row)) = rows.iter().find(|(f, _)| f == field) {
+            row.set_title(field.label(kind));
+            about.add(row);
+        }
+    }
+    for (field, row) in rows {
+        if !shown.contains(field) && !row.text().is_empty() {
+            row.set_title(field.label(kind));
+            about.add(row);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_form_and_role_can_be_chosen() {
+        for kind in WorkType::ALL {
+            assert_eq!(
+                KIND_NAMES.iter().filter(|(_, k)| k == kind).count(),
+                1,
+                "{kind}"
+            );
+        }
+        for format in Format::ALL {
+            assert_eq!(FORMAT_NAMES.iter().filter(|(_, f)| f == format).count(), 1);
+        }
+        for role in Role::ALL {
+            assert_eq!(
+                ROLE_NAMES.iter().filter(|(_, r)| r == role).count(),
+                1,
+                "{role}"
+            );
+        }
+        assert_eq!(RATING_NAMES.len(), 6);
+    }
+
+    #[test]
+    fn every_text_field_of_every_kind_has_a_row() {
+        for kind in WorkType::ALL {
+            for field in fields(*kind) {
+                let has_row = TEXT_FIELDS.contains(&field);
+                // The form of a book and the notes have widgets of
+                // their own.
+                assert!(
+                    has_row || matches!(field, Field::Format | Field::Notes),
+                    "{kind}: {field:?}"
+                );
+            }
+        }
+    }
+}

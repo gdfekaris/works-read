@@ -8,7 +8,8 @@
 //! - `WORKS_READ_PREVIEW_DATA`: the folder of the made-up list.
 //! - `WORKS_READ_PREVIEW_DO`: what to do first, separated by commas:
 //!   `search:words`, `select:N` (the Nth entry shown, from 0),
-//!   `group:N`, `order:N`, `review`, `trash`, `delete`, `size:WxH`.
+//!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
+//!   `save`, `keep`, `size:WxH`.
 //! - `WORKS_READ_PREVIEW_PNG`: where to save the picture. It must be
 //!   inside the data folder, the only place the app may write.
 
@@ -65,6 +66,11 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "trash" => Some(Msg::ShowTrash),
             "delete" => Some(Msg::DeleteSelected),
             "copy" => Some(Msg::CopyShown),
+            "add" => Some(Msg::Add),
+            "edit" => Some(Msg::Edit),
+            "save" => Some(Msg::FormSave),
+            "keep" => Some(Msg::FormKeepAsWritten),
+            "end" => Some(Msg::PreviewFormEnd),
             "group" => value.parse().ok().map(Msg::PreviewGroup),
             "order" => value.parse().ok().map(Msg::PreviewOrder),
             "select" => value.parse().ok().map(Msg::PreviewSelect),

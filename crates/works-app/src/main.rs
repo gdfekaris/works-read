@@ -5,6 +5,7 @@
 mod app;
 mod citation;
 mod details;
+mod form;
 mod list;
 #[cfg(feature = "preview")]
 mod preview;
