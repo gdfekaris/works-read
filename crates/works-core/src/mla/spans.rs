@@ -134,6 +134,15 @@ impl Citation {
         self.render(escape_html, "<i>", "</i>")
     }
 
+    /// Pango markup, for a label in the window: italics in `<i>`, and
+    /// every character Pango's markup gives a meaning to written as
+    /// an entity. This is the only place the app makes markup from
+    /// data.
+    pub fn pango(&self) -> String {
+        // Pango's markup reads the same five characters as HTML does.
+        self.render(escape_html, "<i>", "</i>")
+    }
+
     fn render(&self, escape: impl Fn(&str) -> String, open: &str, close: &str) -> String {
         let mut out = String::new();
         for span in &self.spans {
@@ -157,6 +166,27 @@ impl Citation {
         }
         out
     }
+}
+
+/// Several citations as the clipboard holds them for a word processor:
+/// HTML, one paragraph each, with a hanging indent and real italics.
+pub fn clipboard_html(citations: &[Citation]) -> String {
+    let mut out = String::from("<meta charset=\"utf-8\">");
+    for citation in citations {
+        out.push_str("<p style=\"margin-left:0.5in;text-indent:-0.5in\">");
+        out.push_str(&citation.html());
+        out.push_str("</p>");
+    }
+    out
+}
+
+/// Several citations as plain text, one to a line.
+pub fn clipboard_text(citations: &[Citation]) -> String {
+    citations
+        .iter()
+        .map(Citation::plain)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn escape_html(text: &str) -> String {
@@ -328,5 +358,50 @@ mod tests {
             c.markdown(),
             "Ōe, Kenzaburō. *個人的な体験*. Œuvres — “quoted” café."
         );
+    }
+
+    #[test]
+    fn pango_markup_shows_data_as_text() {
+        let mut c = Citation::new();
+        c.push("Okafor & Reyes <span foreground=\"red\">. ");
+        c.push_italic("</i><b>Tide</b> 'n' \"Time\"");
+        c.push(". <tt>Print</tt>. &amp; &#x41;");
+        let markup = c.pango();
+        assert_eq!(
+            markup,
+            "Okafor &amp; Reyes &lt;span foreground=&quot;red&quot;&gt;. <i>&lt;/i&gt;&lt;b&gt;Tide&lt;/b&gt; &#39;n&#39; &quot;Time&quot;</i>. &lt;tt&gt;Print&lt;/tt&gt;. &amp;amp; &amp;#x41;"
+        );
+        // Taking away the two tags the renderer writes leaves no tag
+        // and no bare ampersand: nothing in the data is markup.
+        let rest = markup.replace("<i>", "").replace("</i>", "");
+        assert!(!rest.contains('<') && !rest.contains('>'));
+        for (at, _) in rest.match_indices('&') {
+            let entity = &rest[at..];
+            assert!(
+                ["&amp;", "&lt;", "&gt;", "&quot;", "&#39;"]
+                    .iter()
+                    .any(|known| entity.starts_with(known)),
+                "{entity}"
+            );
+        }
+        assert_eq!(marked("Plain. *Title*.").pango(), "Plain. <i>Title</i>.");
+    }
+
+    #[test]
+    fn the_clipboard_gets_a_paragraph_for_each_citation() {
+        let citations = [
+            marked("Okafor, Ada. *The Salt Road*. Print."),
+            marked("Reyes, Ben. *<b>Low</b> & Tide*. Print."),
+        ];
+        assert_eq!(
+            clipboard_text(&citations),
+            "Okafor, Ada. The Salt Road. Print.\nReyes, Ben. <b>Low</b> & Tide. Print."
+        );
+        let html = clipboard_html(&citations);
+        assert_eq!(html.matches("<p style=").count(), 2);
+        assert!(html.contains("<i>The Salt Road</i>"));
+        assert!(html.contains("<i>&lt;b&gt;Low&lt;/b&gt; &amp; Tide</i>"));
+        assert!(!html.contains("<b>"));
+        assert_eq!(clipboard_text(&[]), "");
     }
 }

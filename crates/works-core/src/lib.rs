@@ -11,6 +11,7 @@ pub mod ident;
 pub mod import;
 pub mod isbn;
 pub mod kinds;
+pub mod library;
 pub mod log;
 pub mod mla;
 pub mod model;

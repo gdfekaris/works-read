@@ -104,7 +104,7 @@ impl Listing {
 }
 
 /// The heading for a kind of work.
-fn type_heading(kind: WorkType) -> &'static str {
+pub fn type_heading(kind: WorkType) -> &'static str {
     match kind {
         WorkType::Book => "Books",
         WorkType::Article => "Articles",

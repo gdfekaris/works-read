@@ -13,8 +13,8 @@ mod names;
 mod publisher;
 mod spans;
 
-pub use list::{alphabetical, works_cited};
-pub use spans::{Citation, Span};
+pub use list::{alphabetical, letters, title_key, works_cited};
+pub use spans::{Citation, Span, clipboard_html, clipboard_text};
 
 use crate::model::WorkDetails;
 

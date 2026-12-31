@@ -45,7 +45,7 @@ fn fold(c: char) -> Option<&'static str> {
 /// Text reduced to what alphabetical order goes by (5.3.3): letters
 /// and digits only, in lower case, so that spaces, hyphens, and
 /// apostrophes do not count.
-fn letters(text: &str) -> String {
+pub fn letters(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars().flat_map(char::to_lowercase) {
         match fold(c) {
@@ -58,7 +58,7 @@ fn letters(text: &str) -> String {
 }
 
 /// A title as it is filed: without a leading "A", "An", or "The".
-fn title_key(work: &WorkDetails) -> String {
+pub fn title_key(work: &WorkDetails) -> String {
     let title = work.title.as_str();
     let lower = title.to_lowercase();
     let rest = ["a ", "an ", "the "]
