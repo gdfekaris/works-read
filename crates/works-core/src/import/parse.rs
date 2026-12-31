@@ -396,15 +396,16 @@ const CREDITS: &[(&str, Role)] = &[
     ("Narr", Role::Narrator),
 ];
 
-/// The media the document names, and the form each means for a book.
-const MEDIA: &[(&str, Format, Option<&str>)] = &[
-    ("Print", Format::Print, None),
-    ("Audiobook", Format::Audiobook, None),
-    ("DVD", Format::Print, Some("DVD")),
-    ("Film", Format::Print, None),
-    ("Web", Format::Print, None),
+/// The media the document names: the form each means for a book, the
+/// medium to record when it is not the usual one, and the kind of work
+/// it makes the entry when only one kind has that medium.
+const MEDIA: &[(&str, Format, Option<&str>, Option<WorkType>)] = &[
+    ("Print", Format::Print, None, None),
+    ("Audiobook", Format::Audiobook, None, None),
+    ("Film", Format::Print, None, Some(WorkType::Film)),
+    ("DVD", Format::Print, Some("DVD"), Some(WorkType::Film)),
     // A typescript.
-    ("TS", Format::Print, Some("TS")),
+    ("TS", Format::Print, Some("TS"), None),
 ];
 
 /// Whether an element is a page or a span of pages: "12", "245-326",
@@ -550,7 +551,7 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
     let opens = |part: &str| -> bool {
         let bare = part.trim();
         CREDITS.iter().any(|(label, _)| *label == bare)
-            || MEDIA.iter().any(|(word, _, _)| *word == bare)
+            || MEDIA.iter().any(|(word, _, _, _)| *word == bare)
             || FirstPublished::try_from(bare.to_owned()).is_ok()
             || bare.contains(": ")
             || bare.starts_with("Narrated by ")
@@ -585,10 +586,15 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
             work.series = Some(line(&series)?);
             return Ok(());
         }
-        if let Some((_, format, medium)) = MEDIA.iter().find(|(word, _, _)| *word == part) {
+        if let Some((_, format, medium, kind)) = MEDIA.iter().find(|(word, _, _, _)| *word == part)
+        {
             work.format = *format;
             if let Some(medium) = medium {
                 work.medium = Some(line(medium)?);
+            }
+            // A medium that only a film has makes the work a film.
+            if let Some(kind) = kind {
+                work.work_type = *kind;
             }
             seen_medium = true;
         } else if let Some((_, role)) = CREDITS.iter().find(|(label, _)| *label == part) {
@@ -669,7 +675,7 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
                 .rsplit_once(", ")
                 .is_some_and(|(_, y)| is_year(y) || y == "n.d")
                 && at < parts.len()
-                && !MEDIA.iter().any(|(word, _, _)| *word == parts[at])
+                && !MEDIA.iter().any(|(word, _, _, _)| *word == parts[at])
             {
                 whole.push_str(". ");
                 whole.push_str(parts[at]);
