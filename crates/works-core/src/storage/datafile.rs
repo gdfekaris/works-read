@@ -1,14 +1,17 @@
 //! The data file: the whole reading list as one JSON document, for
 //! keeping a copy outside the app and for moving to another machine.
 //!
-//! # The format, version 1
+//! # The format, version 2
+//!
+//! Version 2 is version 1 with two more roles, foreword and afterword.
+//! A version 1 file is read as it is.
 //!
 //! The file is UTF-8 JSON, one object:
 //!
 //! ```text
 //! {
 //!   "format": "works-read data",
-//!   "version": 1,
+//!   "version": 2,
 //!   "exported_at": "2026-12-30T14:05:09Z",
 //!   "people": [...], "categories": [...], "works": [...],
 //!   "readings": [...], "legacy_entries": [...]
@@ -42,7 +45,8 @@
 //!   hand, in which asterisks mark italics), `needs_review`.
 //!   `contributors` lists, in the order printed on the work, a
 //!   `person` (a uuid from people) and a `role`: author, editor,
-//!   translator, illustrator, narrator, introduction, director,
+//!   translator, illustrator, narrator, introduction, foreword,
+//!   afterword, director,
 //!   performer, or for a comic writer, artist, penciller, inker,
 //!   colorist, or letterer. `categories` lists uuids from categories.
 //!   `attributes` are soft facts for statistics, each a `key`, a
@@ -89,7 +93,7 @@ use crate::{
 pub const FORMAT: &str = "works-read data";
 /// The version of the format this build writes, and the newest it
 /// reads.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The largest file read. A list of ten thousand works with notes on
 /// each is a few megabytes.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;

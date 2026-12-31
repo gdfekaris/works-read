@@ -406,6 +406,10 @@ mod tests {
             },
             Migration {
                 version: 3,
+                sql: MIGRATIONS[2].sql,
+            },
+            Migration {
+                version: 4,
                 sql: "ALTER TABLE category ADD COLUMN colour TEXT;",
             },
         ];
@@ -417,12 +421,12 @@ mod tests {
         assert!(!dir.backups().exists());
 
         let db = Database::open_with(&dir, now(), later).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 3);
+        assert_eq!(db.schema_version().unwrap(), 4);
         drop(db);
-        let name = "before-upgrade-v2-2026-12-30T14-05-09Z.sqlite";
+        let name = "before-upgrade-v3-2026-12-30T14-05-09Z.sqlite";
         assert_eq!(names(&dir.backups()), [name]);
         let copy = Connection::open(dir.backups().join(name)).unwrap();
-        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 2);
+        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 3);
         drop(copy);
         assert_eq!(works_in(&dir.backups().join(name)), 1);
         let mode = std::fs::metadata(dir.backups())
@@ -469,6 +473,49 @@ mod tests {
         // Opening it again copies nothing more.
         drop(Database::open(&dir, now()).unwrap());
         assert_eq!(names(&dir.backups()), [name]);
+        std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    /// The upgrade that widens the list of roles makes the table of
+    /// credits again; every credit must come through it as it was.
+    #[test]
+    fn credits_survive_the_upgrade_that_adds_roles() {
+        use crate::storage::records_tests::{full_reading, full_work};
+        use crate::{Contributor, Role};
+
+        let dir = temp_data("backup-upgrade-roles");
+        let db = Database::open_with(&dir, now(), &MIGRATIONS[..2]).unwrap();
+        let work = full_work();
+        db.add_entry(&work, &full_reading(), now()).unwrap();
+        let before = db.entries().unwrap();
+        assert!(!before[0].work.details.contributors.is_empty());
+        // The older list of roles does not know an afterword.
+        let mut later = work.clone();
+        later.title = crate::Line::new("Another Book").unwrap();
+        later.isbn13 = None;
+        let name = later.contributors[0].name.clone();
+        later.contributors.push(Contributor {
+            name,
+            role: Role::Afterword,
+        });
+        assert!(db.add_entry(&later, &full_reading(), now()).is_err());
+        drop(db);
+
+        let db = Database::open(&dir, now()).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 3);
+        db.check().unwrap();
+        assert_eq!(db.entries().unwrap(), before);
+        db.add_entry(&later, &full_reading(), now()).unwrap();
+        let entries = db.entries().unwrap();
+        assert!(entries.iter().any(|entry| {
+            entry
+                .work
+                .details
+                .contributors
+                .iter()
+                .any(|c| c.role == Role::Afterword)
+        }));
+        drop(db);
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 

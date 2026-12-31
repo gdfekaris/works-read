@@ -185,6 +185,8 @@ pub fn usual_roles(kind: WorkType) -> &'static [Role] {
             Role::Translator,
             Role::Illustrator,
             Role::Introduction,
+            Role::Foreword,
+            Role::Afterword,
             Role::Narrator,
             Role::Writer,
             Role::Artist,

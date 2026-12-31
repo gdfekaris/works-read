@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 
-use super::datafile::{DataFile, DataFileProblem, MAX_BYTES};
+use super::datafile::{DataFile, DataFileProblem, MAX_BYTES, VERSION};
 use super::records_tests::{full_reading, full_work, year};
 use super::tests::{now, temp_data};
 use crate::model::tests::{author, line};
@@ -73,6 +73,31 @@ fn built() -> Database {
     db
 }
 
+/// The same list in the format's second version, which adds the
+/// foreword and afterword roles. Released: never rewritten.
+const GOLDEN_V2: &str = include_str!("testdata/data_v2.json");
+
+#[test]
+fn the_second_versions_file_reads_in_and_writes_out_unchanged() {
+    assert!(GOLDEN_V2.contains("\"foreword\"") && GOLDEN_V2.contains("\"afterword\""));
+    let file = DataFile::from_json(GOLDEN_V2.as_bytes()).unwrap();
+    assert_eq!(file.version, 2);
+    let db = Database::open_in_memory().unwrap();
+    db.import(&file).unwrap();
+    db.check().unwrap();
+    let again = db.export(file.exported_at).unwrap();
+    assert_eq!(again, file);
+    let text = again.to_json().unwrap();
+    if std::env::var_os("WORKS_WRITE_GOLDEN_V2").is_some() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/storage/testdata/data_v2.json"
+        );
+        std::fs::write(path, &text).unwrap();
+    }
+    assert_eq!(text, GOLDEN_V2);
+}
+
 #[test]
 fn the_first_versions_file_reads_in_and_writes_out_unchanged() {
     let file = golden();
@@ -89,17 +114,13 @@ fn the_first_versions_file_reads_in_and_writes_out_unchanged() {
         (2, 3, 3, 2, 2)
     );
     db.check().unwrap();
+    // It is written out again as the same list in the newest format.
     let again = db.export(file.exported_at).unwrap();
-    assert_eq!(again, file);
+    let mut newest = file.clone();
+    newest.version = VERSION;
+    assert_eq!(again, newest);
     let text = again.to_json().unwrap();
-    if std::env::var_os("WORKS_WRITE_GOLDEN").is_some() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/storage/testdata/data_v1.json"
-        );
-        std::fs::write(path, &text).unwrap();
-    }
-    assert_eq!(text, GOLDEN);
+    assert_eq!(text, GOLDEN.replace("\"version\": 1", "\"version\": 2"));
 
     // And the app sees in it what the file says.
     let entries = db.entries().unwrap();
@@ -397,8 +418,8 @@ fn files_that_are_not_ours_are_told_apart() {
         DataFileProblem::NotOurs
     );
     assert_eq!(
-        problem(&GOLDEN.replace("\"version\": 1", "\"version\": 2")),
-        DataFileProblem::Newer { found: 2 }
+        problem(&GOLDEN.replace("\"version\": 1", "\"version\": 3")),
+        DataFileProblem::Newer { found: 3 }
     );
     assert!(matches!(problem(""), DataFileProblem::Unreadable { .. }));
     assert!(matches!(

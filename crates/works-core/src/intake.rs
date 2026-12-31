@@ -41,7 +41,8 @@ Fields:
 (not all capitals). The subtitle is what follows the main title, without the \
 colon.
 - people: everyone credited on the title page or cover, each with the role \
-printed for them. An author is whoever is credited with no other role. Give \
+printed for them. An author is whoever is credited with no other role. \
+Leave out anyone whose part is none of the roles offered. Give \
 the family name and given names separately, as printed, without titles or \
 degrees. An organisation credited as author goes in family_name with \
 given_names null.
@@ -63,12 +64,14 @@ several are listed, the one for the format photographed.";
 pub const REQUEST: &str = "These photographs are all of the same book. Report what is printed.";
 
 /// The roles the model may give a person, as the answer spells them.
-const ROLES: [(&str, Role); 7] = [
+const ROLES: [(&str, Role); 9] = [
     ("author", Role::Author),
     ("editor", Role::Editor),
     ("translator", Role::Translator),
     ("illustrator", Role::Illustrator),
     ("introduction", Role::Introduction),
+    ("foreword", Role::Foreword),
+    ("afterword", Role::Afterword),
     ("writer", Role::Writer),
     ("artist", Role::Artist),
 ];

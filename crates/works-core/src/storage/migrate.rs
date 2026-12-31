@@ -13,7 +13,7 @@ pub(crate) struct Migration {
 
 /// Every schema change, in order. A step is never edited, reordered,
 /// or removed once real data has entered a database built with it,
-/// only followed by a new one. Steps 1 and 2 are in use on a real
+/// only followed by a new one. Steps 1 to 3 are in use on a real
 /// reading list, and a test holds each to its text.
 pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -23,6 +23,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 2,
         sql: include_str!("migrations/0002_model_use.sql"),
+    },
+    Migration {
+        version: 3,
+        sql: include_str!("migrations/0003_more_roles.sql"),
     },
 ];
 
@@ -182,6 +186,10 @@ mod tests {
             (
                 2,
                 "48a235f28078b8858c8ba3d65b5991a07b1bd7feef557a99fe60abc5cad9a16f",
+            ),
+            (
+                3,
+                "ad782d46e3d9cf14b18569ff3b486855bc00e4ac4cc66969ddc9135ad1401a6e",
             ),
         ];
         for (version, expected) in RELEASED {

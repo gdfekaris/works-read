@@ -157,6 +157,8 @@ pub(crate) const SECTIONS_CHECKED: &[&str] = &[
 /// follow from the rules or from memory, and want checking against
 /// the handbook itself.
 pub(crate) const FORMS_UNCHECKED: &[&str] = &[
+    "A foreword by someone else",
+    "A translator who also introduces, and an afterword by another",
     "A title that is a question",
     "A title that ends in an exclamation mark, with a subtitle",
     "A title that ends in a full stop",
@@ -200,8 +202,8 @@ fn case(name: &'static str, section: &'static str, work: Make, expected: &'stati
 /// Every golden case, grouped as the handbook groups its rules.
 pub(crate) fn all() -> Vec<Case> {
     use Role::{
-        Artist, Colorist, Director, Editor, Illustrator, Inker, Introduction, Letterer, Narrator,
-        Penciller, Performer, Translator, Writer,
+        Afterword, Artist, Colorist, Director, Editor, Foreword, Illustrator, Inker, Introduction,
+        Letterer, Narrator, Penciller, Performer, Translator, Writer,
     };
     use WorkType::{
         Article, Essay, Film, Other, Performance, Poem, Recording, Story, Television, Web,
@@ -382,6 +384,23 @@ pub(crate) fn all() -> Vec<Case> {
                 .author("Okafor, Ada")
                 .by(Introduction, "Abbot, Di"),
             "Okafor, Ada. *The Tide Table*. Introd. Di Abbot. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A foreword by someone else",
+            "5.5.8",
+            book("The Tide Table")
+                .author("Okafor, Ada")
+                .by(Foreword, "Abbot, Di"),
+            "Okafor, Ada. *The Tide Table*. Fwd. Di Abbot. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A translator who also introduces, and an afterword by another",
+            "5.5.8",
+            book("The Tide Table")
+                .by(Translator, "Okafor, Ada")
+                .by(Introduction, "Okafor, Ada")
+                .by(Afterword, "Abbot, Di"),
+            "*The Tide Table*. Trans. Ada Okafor. Introd. Ada Okafor. Afterword by Di Abbot. Boston: Harbor, 2019. Print.",
         ),
         case(
             "An anthology's editor and a translator",

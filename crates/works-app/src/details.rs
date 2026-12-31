@@ -58,6 +58,8 @@ pub fn role_word(role: Role) -> &'static str {
         Role::Illustrator => "Illustrator",
         Role::Narrator => "Narrator",
         Role::Introduction => "Introduction",
+        Role::Foreword => "Foreword",
+        Role::Afterword => "Afterword",
         Role::Director => "Director",
         Role::Performer => "Performer",
         Role::Writer => "Writer",

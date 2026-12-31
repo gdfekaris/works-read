@@ -168,14 +168,14 @@ CREATE TABLE work_category (
     PRIMARY KEY (work_id, category_id)
 ) STRICT;
 
-CREATE TABLE work_contributor (
+CREATE TABLE "work_contributor" (
     work_id   INTEGER NOT NULL REFERENCES work (id) ON DELETE CASCADE,
     position  INTEGER NOT NULL CHECK (position >= 0),
     person_id INTEGER NOT NULL REFERENCES person (id),
     role      TEXT NOT NULL CHECK (role IN (
         'author', 'editor', 'translator', 'illustrator', 'narrator',
-        'introduction', 'director', 'performer', 'writer', 'artist',
-        'penciller', 'inker', 'colorist', 'letterer')),
+        'introduction', 'foreword', 'afterword', 'director', 'performer',
+        'writer', 'artist', 'penciller', 'inker', 'colorist', 'letterer')),
     PRIMARY KEY (work_id, position),
     UNIQUE (work_id, person_id, role)
 ) STRICT;

@@ -102,6 +102,8 @@ words! {
         Illustrator => "illustrator",
         Narrator => "narrator",
         Introduction => "introduction",
+        Foreword => "foreword",
+        Afterword => "afterword",
         Director => "director",
         Performer => "performer",
         // The makers of a comic, each credited for a part of it.
@@ -179,7 +181,7 @@ mod tests {
         }
         assert_eq!(WorkType::ALL.len(), 11);
         assert_eq!(Format::ALL.len(), 3);
-        assert_eq!(Role::ALL.len(), 14);
+        assert_eq!(Role::ALL.len(), 16);
     }
 
     #[test]

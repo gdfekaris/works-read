@@ -65,7 +65,7 @@ Options for add:
   --subtitle <text>
   --author <name>          \"Family, Given\", or a single name as it
                            stands; repeat for more. The same goes for
-  --editor, --translator, --illustrator, --introduction, --narrator,
+  --editor, --translator, --illustrator, --introduction, --foreword, --afterword, --narrator,
   --director, --performer, and for a comic --writer, --artist,
   --penciller, --inker, --colorist, --letterer
   --publisher <text>       As printed, and
@@ -212,8 +212,8 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
         };
         match option {
             "--author" | "--editor" | "--translator" | "--illustrator" | "--introduction"
-            | "--narrator" | "--director" | "--performer" | "--writer" | "--artist"
-            | "--penciller" | "--inker" | "--colorist" | "--letterer" => {
+            | "--foreword" | "--afterword" | "--narrator" | "--director" | "--performer"
+            | "--writer" | "--artist" | "--penciller" | "--inker" | "--colorist" | "--letterer" => {
                 let role: Role = option
                     .trim_start_matches("--")
                     .parse()
