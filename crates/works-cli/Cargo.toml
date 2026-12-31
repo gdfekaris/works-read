@@ -16,3 +16,4 @@ workspace = true
 
 [dependencies]
 works-core = { path = "../works-core", version = "0.1.0" }
+works-sandbox = { path = "../works-sandbox", version = "0.1.0" }

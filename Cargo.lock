@@ -1164,6 +1164,7 @@ name = "works-cli"
 version = "0.1.0"
 dependencies = [
  "works-core",
+ "works-sandbox",
 ]
 
 [[package]]
