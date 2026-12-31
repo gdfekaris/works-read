@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod base64;
+pub mod catalog;
 pub mod extract;
 #[cfg(test)]
 mod fake;

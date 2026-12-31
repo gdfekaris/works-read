@@ -408,6 +408,23 @@ mod tests {
     }
 
     #[test]
+    fn the_catalogs_request_is_one_the_client_will_make() {
+        let path = "/api/books?bibkeys=ISBN:9780306406157&format=json&jscmd=data";
+        assert!(safe_path(path));
+        let request = Request {
+            host: Host::Catalog,
+            method: Method::Get,
+            path: path.into(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let built = built(request).unwrap();
+        assert_eq!(built.uri().host(), Some("openlibrary.org"));
+        assert_eq!(built.uri().path(), "/api/books");
+        assert!(allowed(built.uri()));
+    }
+
+    #[test]
     fn a_refused_path_is_never_sent() {
         let client = Client::new();
         let request = Request {
