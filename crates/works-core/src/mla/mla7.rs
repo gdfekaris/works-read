@@ -166,7 +166,10 @@ pub(super) struct Filed<'a> {
 /// film or a performance always, the entry opens with its title
 /// (5.5.9).
 pub(super) fn filed_under(work: &WorkDetails) -> Option<Filed<'_>> {
-    if matches!(work.work_type, WorkType::Film | WorkType::Performance) {
+    if matches!(
+        work.work_type,
+        WorkType::Film | WorkType::Performance | WorkType::Television
+    ) {
         return None;
     }
     let authors = people(work, Role::Author);
@@ -254,8 +257,16 @@ fn year(work: &WorkDetails) -> Option<String> {
 /// "Boston: Harbor, 2019", with the handbook's stand-ins for whatever
 /// the book does not say (5.5.24): "N.p." for no place, "n.p." for no
 /// publisher, "n.d." for no date.
+///
+/// A book from before 1900 gives its city and year alone, with a comma
+/// between them (5.5.23).
 fn imprint(work: &WorkDetails) -> String {
     let city = work.publication_city.as_ref().map(ToString::to_string);
+    if let Some(date) = work.publication_date
+        && date.year().get() < 1900
+    {
+        return format!("{}, {}", city.as_deref().unwrap_or("N.p."), date.year());
+    }
     format!(
         "{}: {}, {}",
         city.as_deref().unwrap_or("N.p."),
@@ -392,7 +403,9 @@ fn article(work: &WorkDetails, repeated: bool) -> Citation {
 
     let mut issue = Citation::new();
     if let Some(periodical) = &work.container_title {
-        issue.push_italic(periodical.as_str());
+        // A periodical's name is given without its opening "The".
+        let name = periodical.as_str();
+        issue.push_italic(name.strip_prefix("The ").unwrap_or(name));
     }
     let date = work.publication_date;
     match &work.container_number {
@@ -473,6 +486,36 @@ fn performance(work: &WorkDetails) -> Citation {
     entry.out
 }
 
+/// A television or radio broadcast (5.7.1): the episode in quotation
+/// marks, the programme in italics, the network, the local station
+/// and its city if known, and the day it was broadcast.
+fn broadcast(work: &WorkDetails) -> Citation {
+    let mut entry = Entry::new();
+    match &work.container_title {
+        Some(programme) => {
+            entry.element(&quoted_title(&full_title(work)));
+            entry.element(&italic_title(programme.as_str()));
+        }
+        None => entry.element(&italic_title(&full_title(work))),
+    }
+    entry.optional(credit("By", &people(work, Role::Author)));
+    credits(
+        &mut entry,
+        work,
+        &[Role::Narrator, Role::Director, Role::Performer],
+    );
+    entry.optional(publisher_name(work));
+    let station = work.location.as_ref().map(ToString::to_string);
+    let city = work.publication_city.as_ref().map(ToString::to_string);
+    let place: Vec<String> = [station, city].into_iter().flatten().collect();
+    if !place.is_empty() {
+        entry.text(&place.join(", "));
+    }
+    entry.optional(work.publication_date.map(dates::partial));
+    close(&mut entry, work);
+    entry.out
+}
+
 /// A plain shape for the kinds of work that have no rules of their
 /// own here yet: whoever made it, its title, the larger work it was
 /// part of, its other credits, who issued it and when, its medium.
@@ -517,6 +560,7 @@ pub(super) fn cite(work: &WorkDetails, repeated: bool) -> Citation {
         WorkType::Web => web(work, repeated),
         WorkType::Film => film(work),
         WorkType::Performance => performance(work),
-        WorkType::Television | WorkType::Recording | WorkType::Other => generic(work, repeated),
+        WorkType::Television => broadcast(work),
+        WorkType::Recording | WorkType::Other => generic(work, repeated),
     }
 }

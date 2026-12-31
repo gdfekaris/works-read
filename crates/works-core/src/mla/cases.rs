@@ -141,6 +141,45 @@ impl Make {
     }
 }
 
+/// Sections whose rules were checked against at least one published
+/// guide to the seventh edition that was read directly. The others
+/// are numbered from memory of the handbook.
+pub(crate) const SECTIONS_CHECKED: &[&str] = &[
+    "5.3.3", "5.3.4", "5.3.5", "5.4.2", "5.4.5", "5.4.6", "5.5.2", "5.5.3", "5.5.4", "5.5.5",
+    "5.5.6", "5.5.9", "5.5.11", "5.5.14", "5.5.23", "5.6.2", "5.7.1", "5.7.2", "5.7.3", "5.7.4",
+    "5.7.18",
+];
+
+/// Cases whose form no guide showed, whatever their section: they
+/// follow from the rules or from memory, and want checking against
+/// the handbook itself.
+pub(crate) const FORMS_UNCHECKED: &[&str] = &[
+    "A title that is a question",
+    "A title that ends in an exclamation mark, with a subtitle",
+    "A title that ends in a full stop",
+    "An illustrator",
+    "An introduction by someone else",
+    "Nothing known of its publication",
+    "A journal article read on the web",
+    "Something of no listed kind, plainly",
+    "A music recording, plainly",
+    "An audiobook",
+    "An audiobook on disc",
+    "A translated audiobook",
+    "A television episode seen on a local station",
+];
+
+/// What to say beside a case about how far it has been checked.
+pub(crate) fn standing(case: &Case) -> &'static str {
+    if FORMS_UNCHECKED.contains(&case.name) {
+        " <b>form not seen in a published guide</b>"
+    } else if SECTIONS_CHECKED.contains(&case.section) {
+        ""
+    } else {
+        " (form seen in a published guide; section number from memory)"
+    }
+}
+
 fn case(name: &'static str, section: &'static str, work: Make, expected: &'static str) -> Case {
     Case {
         name,
@@ -471,6 +510,12 @@ pub(crate) fn all() -> Vec<Case> {
             "Reyes, Ben. *Low Tide*. N.p.: n.p., n.d. Print.",
         ),
         case(
+            "A book from before 1900 gives no publisher",
+            "5.5.23",
+            book("Low Tide").author("Reyes, Ben").date("1899"),
+            "Reyes, Ben. *Low Tide*. Boston, 1899. Print.",
+        ),
+        case(
             "A book in a series",
             "5.5.15",
             book("Low Tide")
@@ -663,6 +708,16 @@ pub(crate) fn all() -> Vec<Case> {
             "Lund, Cy. \"Ferry Service to End.\" *Harbor Courier* 5 May 2015: A1+. Print.",
         ),
         case(
+            "A periodical's name drops its opening The",
+            "5.4.5",
+            Make::of(Article, "Ferry Service to End")
+                .author("Lund, Cy")
+                .within("The Harbor Courier")
+                .date("2015-05-05")
+                .at("A1+"),
+            "Lund, Cy. \"Ferry Service to End.\" *Harbor Courier* 5 May 2015: A1+. Print.",
+        ),
+        case(
             "An unsigned article",
             "5.4.9",
             Make::of(Article, "Ferry Service to End")
@@ -777,13 +832,25 @@ pub(crate) fn all() -> Vec<Case> {
         ),
         // Kinds with only a plain shape so far.
         case(
-            "A television episode, plainly",
+            "A television episode",
+            "5.7.1",
+            Make::of(Television, "The Storm")
+                .within("Harbor Lives")
+                .by(Narrator, "Abbot, Di")
+                .short("Coast Network")
+                .date("2015-05-05"),
+            "\"The Storm.\" *Harbor Lives*. Narr. Di Abbot. Coast Network. 5 May 2015. Television.",
+        ),
+        case(
+            "A television episode seen on a local station",
             "5.7.1",
             Make::of(Television, "The Storm")
                 .within("Harbor Lives")
                 .short("Coast Network")
+                .at("WHBR")
+                .city("Boston")
                 .date("2015-05-05"),
-            "\"The Storm.\" *Harbor Lives*. Coast Network, 5 May 2015. Television.",
+            "\"The Storm.\" *Harbor Lives*. Coast Network. WHBR, Boston. 5 May 2015. Television.",
         ),
         case(
             "A music recording, plainly",
@@ -851,13 +918,15 @@ mod tests {
              .cite { margin: 0.2em 0 0; padding-left: 2em; text-indent: -2em; }\n\
              </style></head><body>\n<h1>MLA 7 examples</h1>\n\
              <p>Every work here is made up. Each entry shows the rule it tests, the section of the \
-             MLA Handbook (7th ed.) the rule comes from, and the citation the app makes.</p>\n",
+             MLA Handbook (7th ed.) the rule comes from, and the citation the app makes. \
+             Entries marked in bold were not seen in any published guide to the seventh edition: \
+             they are the ones to check against the handbook itself.</p>\n",
         );
         for (number, case) in all().iter().enumerate() {
             let section = if case.section.is_empty() {
                 String::new()
             } else {
-                format!(" (MLA 7 section {})", case.section)
+                format!(" (MLA 7 section {}){}", case.section, standing(case))
             };
             page.push_str(&format!(
                 "<div class=\"case\"><div class=\"name\">{}. {}{}</div><p class=\"cite\">{}</p></div>\n",
@@ -895,6 +964,21 @@ mod tests {
             );
         }
         assert!(cases.len() >= 60);
+    }
+
+    #[test]
+    fn the_unchecked_cases_are_real_cases() {
+        let cases = all();
+        for name in FORMS_UNCHECKED {
+            assert!(cases.iter().any(|c| c.name == *name), "{name}");
+        }
+        // The sections on a list's order are tested with the list.
+        for section in SECTIONS_CHECKED {
+            assert!(
+                cases.iter().any(|c| c.section == *section) || section.starts_with("5.3"),
+                "{section}"
+            );
+        }
     }
 
     #[test]
