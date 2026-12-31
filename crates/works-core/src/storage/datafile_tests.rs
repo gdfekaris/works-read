@@ -292,6 +292,9 @@ fn every_column_of_the_schema_is_accounted_for() {
     // Row numbers differ between databases; the sort key is worked out
     // from the name.
     const LEFT_OUT: &[&str] = &["id", "sort_key"];
+    // Not part of the list: what was spent on the model, what the
+    // catalog answered, and this computer's settings.
+    const TABLES_LEFT_OUT: &[&str] = &["model_usage", "catalog_cache", "setting"];
 
     let db = Database::open_in_memory().unwrap();
     let mut stmt = db
@@ -306,6 +309,13 @@ fn every_column_of_the_schema_is_accounted_for() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
+    for table in TABLES_LEFT_OUT {
+        assert!(columns.iter().any(|(t, _)| t == table), "{table}");
+    }
+    let columns: Vec<(String, String)> = columns
+        .into_iter()
+        .filter(|(t, _)| !TABLES_LEFT_OUT.contains(&t.as_str()))
+        .collect();
     assert!(columns.len() > 60);
     for (table, column) in &columns {
         let carried = CARRIED

@@ -26,8 +26,8 @@ use crate::{Date, Error, Timestamp};
 const DAILY_KEPT: usize = 7;
 const MONTHLY_KEPT: usize = 12;
 
-/// One statement per table, counting its rows. Fixed text rather than
-/// built from the table names, like all the app's SQL.
+/// One statement per table of the list, counting its rows. Fixed text
+/// rather than built from the table names, like all the app's SQL.
 pub(crate) const ROW_COUNTS: &[&str] = &[
     "SELECT count(*) FROM person",
     "SELECT count(*) FROM work",
@@ -39,9 +39,25 @@ pub(crate) const ROW_COUNTS: &[&str] = &[
     "SELECT count(*) FROM legacy_entry",
 ];
 
+/// The same for the tables beside the list, which a database has from
+/// schema version 2.
+const OTHER_ROW_COUNTS: &[&str] = &[
+    "SELECT count(*) FROM model_usage",
+    "SELECT count(*) FROM catalog_cache",
+    "SELECT count(*) FROM setting",
+];
+
+/// How many rows each table holds. A database about to be upgraded has
+/// only the tables of the version it is at.
 fn row_counts(conn: &Connection) -> Result<Vec<i64>, Error> {
+    let others: &[&str] = if super::migrate::version(conn)? >= 2 {
+        OTHER_ROW_COUNTS
+    } else {
+        &[]
+    };
     ROW_COUNTS
         .iter()
+        .chain(others)
         .map(|sql| Ok(conn.query_row(sql, [], |row| row.get(0))?))
         .collect()
 }
@@ -319,7 +335,11 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(usize::try_from(tables).unwrap(), ROW_COUNTS.len());
+        assert_eq!(
+            usize::try_from(tables).unwrap(),
+            ROW_COUNTS.len() + OTHER_ROW_COUNTS.len()
+        );
+        assert_eq!(row_counts(&db.conn).unwrap().len(), 11);
         row_counts(&db.conn).unwrap();
     }
 
@@ -382,6 +402,10 @@ mod tests {
             },
             Migration {
                 version: 2,
+                sql: MIGRATIONS[1].sql,
+            },
+            Migration {
+                version: 3,
                 sql: "ALTER TABLE category ADD COLUMN colour TEXT;",
             },
         ];
@@ -393,12 +417,12 @@ mod tests {
         assert!(!dir.backups().exists());
 
         let db = Database::open_with(&dir, now(), later).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
         drop(db);
-        let name = "before-upgrade-v1-2026-12-30T14-05-09Z.sqlite";
+        let name = "before-upgrade-v2-2026-12-30T14-05-09Z.sqlite";
         assert_eq!(names(&dir.backups()), [name]);
         let copy = Connection::open(dir.backups().join(name)).unwrap();
-        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 1);
+        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 2);
         drop(copy);
         assert_eq!(works_in(&dir.backups().join(name)), 1);
         let mode = std::fs::metadata(dir.backups())
@@ -406,6 +430,45 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o700);
+        std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    /// The upgrade the owner's real list goes through: a database made
+    /// at version 1, with entries in it, opened by this build.
+    #[test]
+    fn a_version_1_list_is_copied_then_upgraded_with_nothing_lost() {
+        let dir = temp_data("backup-upgrade-v1");
+        let db = Database::open_with(&dir, now(), &MIGRATIONS[..1]).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 1);
+        add_work(&db, 1);
+        add_work(&db, 2);
+        drop(db);
+
+        let db = Database::open(&dir, now()).unwrap();
+        assert_eq!(
+            db.schema_version().unwrap(),
+            crate::storage::migrate::latest(MIGRATIONS)
+        );
+        db.check().unwrap();
+        let works: i64 = db
+            .conn
+            .query_row("SELECT count(*) FROM work", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(works, 2);
+        assert!(row_counts(&db.conn).unwrap().ends_with(&[0, 0, 0]));
+        drop(db);
+
+        let name = "before-upgrade-v1-2026-12-30T14-05-09Z.sqlite";
+        assert_eq!(names(&dir.backups()), [name]);
+        let copy = dir.backups().join(name);
+        assert_eq!(works_in(&copy), 2);
+        let copy = Connection::open(copy).unwrap();
+        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 1);
+        drop(copy);
+
+        // Opening it again copies nothing more.
+        drop(Database::open(&dir, now()).unwrap());
+        assert_eq!(names(&dir.backups()), [name]);
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 

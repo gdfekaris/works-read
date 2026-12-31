@@ -15,10 +15,16 @@ pub(crate) struct Migration {
 /// or removed once real data has entered a database built with it,
 /// only followed by a new one. Step 1 has been in use since the first
 /// import of a real reading list, and a test holds it to its text.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("migrations/0001_initial.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("migrations/0001_initial.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("migrations/0002_model_use.sql"),
+    },
+];
 
 /// The newest schema version this build knows.
 pub(crate) fn latest(migrations: &[Migration]) -> u32 {
