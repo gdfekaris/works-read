@@ -367,6 +367,59 @@ pub fn plan(document: &odt::Document, file_name: &str) -> Result<Plan, Error> {
     })
 }
 
+/// How two reading list documents differ, year by year.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Comparison {
+    /// Entries that stand under the same year in both, word for word
+    /// and italic for italic.
+    pub same: usize,
+    /// Entries of the first document with no match in the second,
+    /// each with its year.
+    pub only_in_first: Vec<(Year, String)>,
+    /// Entries of the second with no match in the first.
+    pub only_in_second: Vec<(Year, String)>,
+}
+
+/// Compares the entries of two documents. An entry matches one in the
+/// other document that stands under the same year and reads the same,
+/// with three hyphens written out as the names they stand for, since
+/// what they stand for depends on the entry above. Order within a
+/// year, headings, and counts are not compared.
+pub fn compare(first: &Plan, second: &Plan) -> Comparison {
+    let entries = |plan: &Plan| -> BTreeMap<(Year, String), usize> {
+        let mut found = BTreeMap::new();
+        for paragraph in &plan.paragraphs {
+            if let (Some(year), Some(written)) = (paragraph.year, &paragraph.written) {
+                *found.entry((year, written.clone())).or_default() += 1;
+            }
+        }
+        found
+    };
+    let (a, b) = (entries(first), entries(second));
+    let mut comparison = Comparison::default();
+    for (entry, count) in &a {
+        let other = b.get(entry).copied().unwrap_or(0);
+        comparison.same += (*count).min(other);
+        for _ in other..*count {
+            comparison.only_in_first.push(entry.clone());
+        }
+    }
+    for (entry, count) in &b {
+        let other = a.get(entry).copied().unwrap_or(0);
+        for _ in other..*count {
+            comparison.only_in_second.push(entry.clone());
+        }
+    }
+    // Newest year first, as the documents are laid out.
+    comparison
+        .only_in_first
+        .sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+    comparison
+        .only_in_second
+        .sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+    comparison
+}
+
 /// A page for the owner to read before an import is final: what the
 /// import found, every entry that needs review with the reason, and
 /// every parsed entry whose citation the app now writes differently,

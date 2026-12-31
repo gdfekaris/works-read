@@ -756,3 +756,64 @@ fn a_review_page_may_be_written_where_it_is_asked_for() {
         [PathBuf::from("/data"), PathBuf::from("/out")]
     );
 }
+
+#[test]
+fn the_list_is_written_as_a_document_and_compared_with_the_one_it_came_from() {
+    let (data, out) = (temp_dir("document-data"), temp_dir("document-out"));
+    let original = out.join("list.odt");
+    write_document(&original, OLD_LIST);
+    let original = original.to_str().unwrap();
+    cli(&data, day(0), &["import-document", original]).unwrap();
+
+    let written = out.join("exported.odt");
+    let written = written.to_str().unwrap();
+    let said = cli(&data, day(0), &["export-document", written, "--no-counts"]).unwrap();
+    assert!(said.starts_with("Wrote 5 citations to "), "{said}");
+    // Nothing already there is replaced, and only the two formats are written.
+    assert!(cli(&data, day(0), &["export-document", written]).is_err());
+    let odd = out.join("list.pdf");
+    assert!(
+        cli(&data, day(0), &["export-document", odd.to_str().unwrap()])
+            .unwrap_err()
+            .contains(".odt or .docx")
+    );
+    assert!(
+        cli(
+            &data,
+            day(0),
+            &["export-document", written, "--arrangement", "sideways"]
+        )
+        .unwrap_err()
+        .contains("no arrangement is called sideways")
+    );
+
+    // Against the document it came from: everything but the audiobook,
+    // which is now cited the handbook's way.
+    let said = cli(&data, day(0), &["compare-documents", original, written]).unwrap();
+    assert_eq!(
+        said,
+        "4 entries are the same in both. 1 are only in the first, 1 only in the second.\n\
+         Only in the first:\n  2020  Reyes, Ben. *Low Tide*. Narrated by Di Abbot, Harbor Audio, 2019. Audiobook.\n\
+         Only in the second:\n  2020  Reyes, Ben. *Low Tide*. Narr. Di Abbot. Harbor Audio, 2019. Digital file."
+    );
+
+    let word = out.join("exported.docx");
+    let said = cli(
+        &data,
+        day(0),
+        &[
+            "export-document",
+            word.to_str().unwrap(),
+            "--arrangement",
+            "one-list",
+            "--no-hyphens",
+        ],
+    )
+    .unwrap();
+    // One list has each work once: the book read twice is one of four.
+    assert!(said.starts_with("Wrote 4 citations to "), "{said}");
+    assert_eq!(&std::fs::read(&word).unwrap()[..2], b"PK");
+    for dir in [data, out] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

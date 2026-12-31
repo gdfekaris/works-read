@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
+use works_core::export::{self, Arrangement, Options};
 use works_core::mla::{Style, cite};
 use works_core::paths::DataDir;
 use works_core::{
@@ -40,6 +41,13 @@ Commands:
                    Import that document: every paragraph is kept, and
                    each entry becomes a work and a reading
   report           Say what became of an imported document
+  export-document <file.odt|file.docx> [--arrangement <name>]
+                   [--no-hyphens] [--no-counts]
+                   Write the list as a document of citations. The
+                   arrangements are by-year (the default), by-year-
+                   as-read, one-list, by-type, and by-category
+  compare-documents <first.odt> <second.odt>
+                   Say which entries of two such documents differ
 
 Options for add:
   --title <text>           Required
@@ -118,6 +126,11 @@ enum Command {
     },
     ImportDocument(PathBuf),
     Report,
+    ExportDocument {
+        file: PathBuf,
+        options: Options,
+    },
+    CompareDocuments(PathBuf, PathBuf),
     Backup,
 }
 
@@ -320,7 +333,9 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
                 let folder = args.next().ok_or("--data-dir needs a folder after it")?;
                 data_dir = Some(PathBuf::from(folder));
             }
-            "--reread" | "--new" | "--markdown" => flags.push(word.to_owned()),
+            "--reread" | "--new" | "--markdown" | "--no-hyphens" | "--no-counts" => {
+                flags.push(word.to_owned());
+            }
             option if option.starts_with("--") => {
                 let value = args
                     .next()
@@ -354,6 +369,30 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
         "import" => Command::Import(file("a file to read")?),
         "import-document" => Command::ImportDocument(file("a document to read")?),
         "report" => Command::Report,
+        "compare-documents" => {
+            let first = file("two documents to compare")?;
+            Command::CompareDocuments(first, file("a second document")?)
+        }
+        "export-document" => {
+            let file = file("a file to write")?;
+            let mut chosen = Options::default();
+            for (option, value) in &options {
+                if option != "--arrangement" {
+                    return Err(format!("not understood: {option}"));
+                }
+                chosen.arrangement = Arrangement::NAMES
+                    .iter()
+                    .find(|(name, _)| name == value)
+                    .map(|(_, arrangement)| *arrangement)
+                    .ok_or_else(|| format!("--arrangement: no arrangement is called {value}"))?;
+            }
+            chosen.hyphens = !flags.iter().any(|flag| flag == "--no-hyphens");
+            chosen.counts = !flags.iter().any(|flag| flag == "--no-counts");
+            Command::ExportDocument {
+                file,
+                options: chosen,
+            }
+        }
         "check-document" => {
             let file = file("a document to read")?;
             let review = match options.as_slice() {
@@ -370,12 +409,17 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
         return Err(format!("not understood: {extra}"));
     }
     let stray = match command {
-        Command::Add(_) => flags.iter().find(|flag| *flag == "--markdown"),
+        Command::Add(_) => flags
+            .iter()
+            .find(|flag| !["--reread", "--new"].contains(&flag.as_str())),
         Command::List { .. } => options
             .first()
             .map(|(option, _)| option)
             .or(flags.iter().find(|flag| *flag != "--markdown")),
         Command::CheckDocument { .. } => flags.first(),
+        Command::ExportDocument { .. } => flags
+            .iter()
+            .find(|flag| !["--no-hyphens", "--no-counts"].contains(&flag.as_str())),
         _ => options.first().map(|(option, _)| option).or(flags.first()),
     };
     if let Some(option) = stray {
@@ -483,7 +527,7 @@ impl Limits {
 fn writable(command: &Command, data: &Path) -> Vec<PathBuf> {
     let mut folders = vec![data.to_owned()];
     let written = match command {
-        Command::Export(file) => Some(file),
+        Command::Export(file) | Command::ExportDocument { file, .. } => Some(file),
         Command::CheckDocument { review, .. } => review.as_ref(),
         _ => None,
     };
@@ -585,6 +629,29 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
             }
             return Ok(said);
         }
+        Command::CompareDocuments(first, second) => {
+            let found = works_core::import::compare(&planned(&first)?, &planned(&second)?);
+            let mut said = vec![format!(
+                "{} entries are the same in both. {} are only in the first, {} only in the second.",
+                found.same,
+                found.only_in_first.len(),
+                found.only_in_second.len()
+            )];
+            for (heading, entries) in [
+                ("Only in the first:", &found.only_in_first),
+                ("Only in the second:", &found.only_in_second),
+            ] {
+                if !entries.is_empty() {
+                    said.push(heading.to_owned());
+                    said.extend(
+                        entries
+                            .iter()
+                            .map(|(year, entry)| format!("  {year}  {entry}")),
+                    );
+                }
+            }
+            return Ok(said.join("\n"));
+        }
         _ => {}
     }
     let dir = DataDir::open(data).map_err(explain)?;
@@ -626,7 +693,23 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
                 file.display()
             ))
         }
-        Command::CheckDocument { .. } => Ok(String::new()),
+        Command::CheckDocument { .. } | Command::CompareDocuments(..) => Ok(String::new()),
+        Command::ExportDocument { file, options } => {
+            let listing = export::arrange(&db.entries().map_err(explain)?, &options);
+            let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let bytes = match extension.to_lowercase().as_str() {
+                "odt" => export::odt::write(&listing),
+                "docx" => export::docx::write(&listing),
+                _ => return Err("The file's name must end in .odt or .docx.".into()),
+            }
+            .map_err(explain)?;
+            works_core::paths::write_new(&file, &bytes).map_err(explain)?;
+            Ok(format!(
+                "Wrote {} citations to {}.",
+                listing.len(),
+                file.display()
+            ))
+        }
         Command::ImportDocument(file) => {
             let plan = planned(&file)?;
             if !plan.report.balances() {
@@ -695,7 +778,10 @@ fn main() -> ExitCode {
     // reports, and makes nothing.
     if !matches!(
         request.command,
-        Command::Version | Command::Where | Command::CheckDocument { .. }
+        Command::Version
+            | Command::Where
+            | Command::CheckDocument { .. }
+            | Command::CompareDocuments(..)
     ) && let Err(problem) = DataDir::open(&data)
     {
         eprintln!("works-read-cli: {}", explain(problem));

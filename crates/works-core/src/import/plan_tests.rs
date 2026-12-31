@@ -309,3 +309,71 @@ fn the_review_page_shows_what_needs_review_and_what_changed() {
     assert!(!page.contains("<script>") && !page.contains("<b>"));
     assert!(page.contains("&lt;script&gt;") && page.contains("&lt;list&gt;.odt"));
 }
+
+#[test]
+fn two_documents_are_compared_year_by_year() {
+    let first = plan(
+        &document(&[
+            "2020",
+            "Books (3)",
+            "Okafor, Ada. *Alpha*. Boston: Harbor, 2019. Print.",
+            "---. *Bravo*. Boston: Harbor, 2019. Print.",
+            "Reyes, Ben. *Charlie*. Boston: Harbor, 2019. Print.",
+            "2019",
+            "Okafor, Ada. *Alpha*. Boston: Harbor, 2019. Print.",
+        ]),
+        "first.odt",
+    )
+    .unwrap();
+    // The same list in another order, with other headings, the hyphens
+    // written out, one entry reworded, and one moved to another year.
+    let second = plan(
+        &document(&[
+            "2020 (2)",
+            "Reyes, Ben. *Charlie*. Boston: Harbor, 2019. Digital file.",
+            "Okafor, Ada. *Bravo*. Boston: Harbor, 2019. Print.",
+            "2019 (2)",
+            "Okafor, Ada. *Alpha*. Boston: Harbor, 2019. Print.",
+            "Okafor, Ada. *Alpha*. Boston: Harbor, 2019. Print.",
+        ]),
+        "second.odt",
+    )
+    .unwrap();
+    let found = super::compare(&first, &second);
+    assert_eq!(found.same, 2);
+    let years = |list: &[(crate::Year, String)]| -> Vec<(u16, String)> {
+        list.iter()
+            .map(|(y, text)| (y.get(), text.clone()))
+            .collect()
+    };
+    assert_eq!(
+        years(&found.only_in_first),
+        [
+            (
+                2020,
+                "Okafor, Ada. *Alpha*. Boston: Harbor, 2019. Print.".to_owned()
+            ),
+            (
+                2020,
+                "Reyes, Ben. *Charlie*. Boston: Harbor, 2019. Print.".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        years(&found.only_in_second),
+        [
+            (
+                2020,
+                "Reyes, Ben. *Charlie*. Boston: Harbor, 2019. Digital file.".to_owned()
+            ),
+            (
+                2019,
+                "Okafor, Ada. *Alpha*. Boston: Harbor, 2019. Print.".to_owned()
+            ),
+        ]
+    );
+    // A document compared with itself differs nowhere.
+    let itself = super::compare(&first, &first);
+    assert_eq!(itself.same, 4);
+    assert!(itself.only_in_first.is_empty() && itself.only_in_second.is_empty());
+}

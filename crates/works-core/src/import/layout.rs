@@ -2,7 +2,7 @@
 //! a document.
 //!
 //! The layout read here is the plain one such a list has: a line that
-//! is only a year opens that year; a short line with no full stop in
+//! is only a year, with or without a count after it, opens that year; a short line with no full stop in
 //! it ("Books", "Films") opens a section of the year; a number in
 //! brackets is the count the owner kept of the section; and every
 //! other paragraph beneath a year is an entry. Whatever stands above
@@ -65,7 +65,13 @@ fn bracketed(text: &str) -> Option<u32> {
         .flatten()
 }
 
+/// A year, alone on its line or followed only by a count of its
+/// entries: "2020", "2020 (12)".
 fn year_heading(text: &str) -> Option<Year> {
+    let text = match text.rsplit_once(' ') {
+        Some((year, count)) if bracketed(count).is_some() => year.trim_end(),
+        _ => text,
+    };
     (text.len() == 4 && text.bytes().all(|b| b.is_ascii_digit()))
         .then(|| text.parse().ok().and_then(|n| Year::new(n).ok()))
         .flatten()
@@ -290,6 +296,11 @@ pub(crate) mod tests {
         }
         let (kinds, _) = laid_out(&["1999"]);
         assert_eq!(kinds[0], Kind::YearHeading(year(1999)));
+        // With a count of the year's entries after it, as the app
+        // itself writes a year's heading.
+        let (kinds, _) = laid_out(&["1999 (12)", "2000 (x)"]);
+        assert_eq!(kinds[0], Kind::YearHeading(year(1999)));
+        assert!(matches!(kinds[1], Kind::Label { .. }));
     }
 
     #[test]
