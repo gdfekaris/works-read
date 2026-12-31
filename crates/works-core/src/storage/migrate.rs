@@ -13,8 +13,8 @@ pub(crate) struct Migration {
 
 /// Every schema change, in order. A step is never edited, reordered,
 /// or removed once real data has entered a database built with it,
-/// only followed by a new one. Step 1 has been in use since the first
-/// import of a real reading list, and a test holds it to its text.
+/// only followed by a new one. Steps 1 and 2 are in use on a real
+/// reading list, and a test holds each to its text.
 pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -174,10 +174,16 @@ mod tests {
         // The SHA-256 of each step's text as it was when real data
         // first entered a database built with it. A change to a
         // released step fails here: write a new step instead.
-        const RELEASED: &[(u32, &str)] = &[(
-            1,
-            "0313b89a99c882918a5b4c19ea1cf2b722ee0a7a3dafbcf54396e812baec2c71",
-        )];
+        const RELEASED: &[(u32, &str)] = &[
+            (
+                1,
+                "0313b89a99c882918a5b4c19ea1cf2b722ee0a7a3dafbcf54396e812baec2c71",
+            ),
+            (
+                2,
+                "48a235f28078b8858c8ba3d65b5991a07b1bd7feef557a99fe60abc5cad9a16f",
+            ),
+        ];
         for (version, expected) in RELEASED {
             let step = MIGRATIONS.iter().find(|m| m.version == *version).unwrap();
             let found: String = Sha256::digest(step.sql.as_bytes())

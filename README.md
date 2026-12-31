@@ -12,7 +12,9 @@ people, and categories are kept in order on pages of their own; and the
 list is written out as an OpenDocument, Word, or PDF document or as a
 data file that holds everything. A list kept by hand in an OpenDocument
 file can be imported from the command line. Adding books from photos is
-not built yet. There is no release to install.
+being built: the app can already hold an API key for it, encrypted
+under a passphrase, and keeps a monthly ceiling on what the model may
+cost, but nothing is sent anywhere yet. There is no release to install.
 
 ## Building
 
@@ -118,6 +120,8 @@ folder the Flatpak uses; point it at another with `--data-dir`.
 | Crate | What it holds |
 | --- | --- |
 | `works-core` | Everything about the reading list itself: the records, the database, backups, the data file, the citation formatter, the document import, and the document export. No user interface and no network. |
+| `works-keys` | The API key: the file it is saved in, encrypted under a passphrase, and the session that forgets it after fifteen minutes without use. |
+| `works-net` | The only code that touches the network: HTTPS to the Claude API and to Open Library, and the client for the Claude Messages API. |
 | `works-sandbox` | The limits the app and the command-line tool put on themselves at startup. |
 | `works-cli` | `works-read-cli`, a command-line front end to the core. |
 | `works-app` | The GTK application. |
@@ -133,10 +137,48 @@ little as possible. Each claim below says how to check it.
   graphics device, and nothing else. Check with
   `flatpak info --show-permissions io.github.gdfekaris.WorksRead`; CI
   fails if the set ever differs.
-- **The app makes no network connections yet.** The network permission
-  is there for features still to come. No HTTP, TLS, or socket crate is
-  allowed in the dependency graph: see the `[bans]` section of
-  `deny.toml`, enforced by `cargo deny check`.
+- **The app makes no network connections yet,** and when it does they
+  can go to two hosts only: `api.anthropic.com` and `openlibrary.org`,
+  over HTTPS on port 443. The list is one constant, `HOSTS` in
+  `crates/works-net/src/http.rs`, checked when a request is built and
+  again on every request the HTTP library is about to send. Redirects
+  are not followed, no proxy is read from the environment, only TLS 1.3
+  is offered, and only the certificate authorities whose roots are in
+  `crates/works-net/src/roots` are trusted (their fingerprints are in
+  `SHA256SUMS` there, to compare with Mozilla's list). The tests are in
+  the same file.
+- **One HTTP client and one TLS library, in one crate.** `deny.toml`
+  allows `ureq` and `rustls` (with `ring`) only as dependencies of
+  `works-net`, and bans every other HTTP, TLS, and socket crate
+  anywhere in the dependency graph; `cargo deny check` enforces it.
+- **The API key is never stored in the clear** (`crates/works-keys`).
+  You may save it in a key file, encrypted with XChaCha20-Poly1305
+  under a key that Argon2id (512 MiB, 3 passes) derives from a
+  passphrase of at least 12 characters, or not save it at all and paste
+  it each time. The file's header is authenticated, so weakened
+  settings make it fail to open, and a wrong passphrase and a damaged
+  file give the same error. There is no OS keychain, no environment
+  variable, and no command that shows the key again. The app forgets
+  the key after 15 minutes without use. This protects a key file that
+  is copied, synced, or backed up; it does not protect against malware
+  already running as you, which is why the app suggests a key made for
+  it alone, with its own spending limit.
+- **The key cannot leak through an error.** A test sends a made-up key
+  through every way a request can fail, with the service's replies
+  echoing it back, and requires that it appears in no message
+  (`the_key_never_leaks` in `crates/works-net/src/messages/tests.rs`).
+  A reply that repeats the key is refused whole.
+- **The model is given no tools.** A request carries photos and a fixed
+  instruction, and the reply is text held to a schema, which the app
+  checks and shows to you before anything is saved. A test lists the
+  only fields a request may have.
+- **Spending has a hard ceiling** (30 US dollars a month unless you
+  change it). Before a request is sent, the most it could cost is added
+  to the month's total in the database, and the request is refused if
+  that would pass the ceiling; the entry is corrected when the reply
+  says what was used, and stays at its worst if the reply is lost
+  (`crates/works-core/src/storage/usage.rs`). Only token counts and
+  costs are recorded, never a prompt, a photo, or a reply.
 - **The app limits itself at startup,** before GTK starts
   (`crates/works-app/src/main.rs`, `crates/works-sandbox`). Landlock lets
   it change files only in its own folders and connect over TCP only to
