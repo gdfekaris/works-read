@@ -13,6 +13,7 @@ use crate::{Error, Timestamp};
 use migrate::{MIGRATIONS, Migration};
 
 mod backup;
+mod catalog;
 #[cfg(test)]
 mod crash_tests;
 pub mod datafile;
@@ -516,6 +517,7 @@ pub(crate) mod tests {
             ("records.rs", include_str!("records.rs")),
             ("datafile.rs", include_str!("datafile.rs")),
             ("usage.rs", include_str!("usage.rs")),
+            ("catalog.rs", include_str!("catalog.rs")),
         ];
         // Each is a `&'static str` parameter or constant where it is used.
         const FIXED_NAMES: &[&str] = &["sql", "count", "migration.sql"];

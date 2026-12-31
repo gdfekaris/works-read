@@ -6,6 +6,8 @@
 //! What comes back is untrusted: it is read into [`Extracted`] field by
 //! field, and anything that does not fit refuses the whole answer.
 
+pub mod draft;
+
 use std::fmt;
 use std::sync::atomic::AtomicBool;
 
@@ -383,6 +385,18 @@ pub fn account<T>(
         .map(|(model, used)| (model.as_str(), *used))
         .collect();
     db.settle_call(reserved, &attempts).map(Some)
+}
+
+/// Something that can look an edition up by its ISBN: the book
+/// catalog, or in tests a stand-in. Only the ISBN is ever sent.
+pub trait Catalog {
+    /// The edition, or nothing if the catalog has none. The error says
+    /// in words why the catalog could not be asked.
+    fn by_isbn(
+        &self,
+        isbn: &Isbn13,
+        cancel: &AtomicBool,
+    ) -> Result<Option<draft::CatalogRecord>, String>;
 }
 
 #[cfg(test)]
