@@ -38,3 +38,9 @@ pub fn cite(work: &WorkDetails, style: Style) -> Citation {
         Style::Mla7 => mla7::cite(work, false),
     }
 }
+
+/// A publisher's name as a citation prints it when the owner has
+/// recorded no short form: shortened as far as a rule can.
+pub fn publisher_by_rule(printed: &str) -> String {
+    publisher::shorten(printed)
+}

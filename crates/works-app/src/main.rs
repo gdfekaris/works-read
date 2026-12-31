@@ -7,6 +7,7 @@ mod citation;
 mod details;
 mod form;
 mod list;
+mod pages;
 #[cfg(feature = "preview")]
 mod preview;
 

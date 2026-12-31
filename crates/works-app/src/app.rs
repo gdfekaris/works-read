@@ -6,17 +6,20 @@ use std::time::SystemTime;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use relm4::{ComponentParts, ComponentSender, SimpleComponent};
-use works_core::library::form::{Field, ReadingForm, WorkForm};
+use works_core::library::form::{Field, ReadingForm, WorkForm, name_from_text};
 use works_core::library::view::{self, Grouping, Options, Order};
 use works_core::mla::{Citation, Style, cite, clipboard_html, clipboard_text};
 use works_core::paths::DataDir;
-use works_core::{Database, Entry, ReadingId, Timestamp, WorkId, WorkType, Year};
+use works_core::{
+    CategoryId, Database, Entry, Line, PersonId, ReadingId, Timestamp, WorkId, WorkType, Year,
+};
 use works_sandbox::Enforced;
 
 use crate::citation::CitationText;
 use crate::details;
 use crate::form::{FormView, Purpose};
 use crate::list::{List, Row};
+use crate::pages;
 
 /// Which of the limits the app puts on itself at startup the kernel
 /// enforces. The Flatpak sandbox holds either way; these are a second
@@ -109,6 +112,14 @@ pub enum Msg {
     /// The button on the form's message: add a reading of the work
     /// already on the list, in place of a second copy of it.
     FormAddReading,
+    /// Open one of the pages for keeping the list in order.
+    ShowPage(Page),
+    ClosePage,
+    /// The short form typed for a publisher; empty clears it.
+    SetPublisherShort(Line, String),
+    RenamePerson(PersonId, String),
+    RenameCategory(CategoryId, String),
+    RemoveCategory(CategoryId),
     /// Development only: choose by place in a menu or in the list.
     #[cfg(feature = "preview")]
     PreviewGroup(usize),
@@ -118,6 +129,15 @@ pub enum Msg {
     PreviewSelect(usize),
     #[cfg(feature = "preview")]
     PreviewFormEnd,
+}
+
+/// A page that takes the entry's pane while the owner keeps something
+/// in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Publishers,
+    People,
+    Categories,
 }
 
 /// What each choice of grouping and order is called in the menus, in
@@ -163,6 +183,9 @@ pub struct App {
     /// The buttons shown above the form in place of the entry's own.
     form_buttons: gtk::Box,
     keep_button: gtk::Button,
+    /// The page open in the entry's pane, if one is.
+    page: Option<Page>,
+    done_button: gtk::Button,
 }
 
 /// The form on screen and what it is for.
@@ -319,8 +342,8 @@ impl App {
     /// Shows the selected entry's page, or the page that asks for a
     /// selection.
     fn show_entry(&mut self) {
-        // While the form is open it has the pane.
-        if self.form.is_some() {
+        // While the form or a page is open it has the pane.
+        if self.form.is_some() || self.page.is_some() {
             return;
         }
         let page = self.selected.and_then(|id| self.entry(id)).map(|entry| {
@@ -347,6 +370,41 @@ impl App {
                 self.split.set_show_content(false);
             }
         }
+    }
+
+    /// Shows a page for keeping the list in order, filled afresh.
+    fn show_page(&mut self, page: Page, sender: &ComponentSender<Self>) {
+        let Some(db) = &self.db else { return };
+        let built = match page {
+            Page::Publishers => db.publishers().map(|all| pages::publishers(&all, sender)),
+            Page::People => db.people().and_then(|all| {
+                let credits = db.credits()?;
+                Ok(pages::people(&all, &credits, sender))
+            }),
+            Page::Categories => db.categories().map(|all| pages::categories(&all, sender)),
+        };
+        match built {
+            Ok(widget) => {
+                self.form = None;
+                self.page = Some(page);
+                self.entry_page.set_child(Some(&widget));
+                self.entry_buttons.set_visible(false);
+                self.form_buttons.set_visible(false);
+                self.done_button.set_visible(true);
+                self.split.set_show_content(true);
+            }
+            Err(problem) => self.problem(&problem),
+        }
+    }
+
+    /// Leaves the page and reads the list again, since what the page
+    /// changed shows in the citations.
+    fn close_page(&mut self) {
+        self.page = None;
+        self.done_button.set_visible(false);
+        self.entry_buttons.set_visible(true);
+        self.load();
+        self.refresh();
     }
 
     /// Opens the form: on the selected entry, or empty for a new one.
@@ -391,6 +449,8 @@ impl App {
         let view = FormView::new(&purpose, &work, &reading, move || {
             answer.input(Msg::FormAddReading);
         });
+        self.page = None;
+        self.done_button.set_visible(false);
         self.keep_button
             .set_visible(matches!(purpose, Purpose::Review { .. }));
         self.entry_page.set_child(Some(&view.root));
@@ -744,6 +804,9 @@ impl SimpleComponent for App {
                 "Copy the Citations Shown",
                 (|| Msg::CopyShown) as fn() -> Msg,
             ),
+            ("Publishers", || Msg::ShowPage(Page::Publishers)),
+            ("People", || Msg::ShowPage(Page::People)),
+            ("Categories", || Msg::ShowPage(Page::Categories)),
             ("Trash", || Msg::ShowTrash),
             ("About works-read", || Msg::About),
         ] {
@@ -858,9 +921,17 @@ impl SimpleComponent for App {
         form_buttons.append(&keep_button);
         form_buttons.append(&save);
         form_buttons.set_visible(false);
+        let done_button = gtk::Button::builder()
+            .label("Done")
+            .css_classes(["suggested-action"])
+            .visible(false)
+            .build();
+        let s = sender.clone();
+        done_button.connect_clicked(move |_| s.input(Msg::ClosePage));
         let entry_header = adw::HeaderBar::builder().show_title(false).build();
         entry_header.pack_end(&entry_buttons);
         entry_header.pack_end(&form_buttons);
+        entry_header.pack_end(&done_button);
         let entry_page = adw::Bin::new();
         let entry_side = adw::ToolbarView::new();
         entry_side.add_top_bar(&entry_header);
@@ -922,6 +993,8 @@ impl SimpleComponent for App {
             form: None,
             form_buttons,
             keep_button,
+            page: None,
+            done_button,
         };
         #[cfg(feature = "preview")]
         let started = std::time::Instant::now();
@@ -989,9 +1062,12 @@ impl SimpleComponent for App {
             Msg::Selected(reading) => {
                 // Choosing another entry leaves the form, saving
                 // nothing; choosing none leaves it open.
-                if self.form.is_some() {
+                if self.form.is_some() || self.page.is_some() {
                     if reading.is_none() {
                         return;
+                    }
+                    if self.page.is_some() {
+                        self.close_page();
                     }
                     self.form = None;
                     self.form_buttons.set_visible(false);
@@ -1008,12 +1084,76 @@ impl SimpleComponent for App {
             }
             Msg::Closed => {
                 // Going back from the form leaves it, saving nothing.
+                if self.page.is_some() {
+                    self.close_page();
+                }
                 self.form = None;
                 self.form_buttons.set_visible(false);
                 self.entry_buttons.set_visible(true);
                 self.selected = None;
                 self.list.unselect();
                 self.show_entry();
+            }
+            Msg::ShowPage(page) => self.show_page(page, &sender),
+            Msg::ClosePage => {
+                if self.page.is_some() {
+                    self.close_page();
+                    self.show_entry();
+                }
+            }
+            Msg::SetPublisherShort(printed, typed) => {
+                let Some(db) = &self.db else { return };
+                let set = Line::optional(&typed)
+                    .map_err(|why| works_core::Invalid::new("short form", why).to_string())
+                    .and_then(|short| {
+                        db.set_publisher_short(&printed, short.as_ref(), now())
+                            .map_err(|problem| explain(&problem))
+                    });
+                match set {
+                    Ok(1) => self.say("Set on 1 work."),
+                    Ok(count) => self.say(&format!("Set on {count} works.")),
+                    Err(why) => self.say(&why),
+                }
+            }
+            Msg::RenamePerson(id, typed) => {
+                let Some(db) = &self.db else { return };
+                let renamed = name_from_text(&typed)
+                    .map_err(|invalid| invalid.to_string())
+                    .and_then(|name| {
+                        db.rename_person(id, &name)
+                            .map_err(|problem| explain(&problem))
+                    });
+                match renamed {
+                    Ok(true) => {
+                        self.say("That is someone already on the list; the two are now one.");
+                        self.show_page(Page::People, &sender);
+                    }
+                    Ok(false) => self.say("Renamed."),
+                    Err(why) => self.say(&why),
+                }
+            }
+            Msg::RenameCategory(id, typed) => {
+                let Some(db) = &self.db else { return };
+                let renamed = Line::new(&typed)
+                    .map_err(|why| works_core::Invalid::new("category", why).to_string())
+                    .and_then(|name| {
+                        db.rename_category(id, &name)
+                            .map_err(|problem| explain(&problem))
+                    });
+                match renamed {
+                    Ok(()) => self.say("Renamed."),
+                    Err(why) => self.say(&why),
+                }
+            }
+            Msg::RemoveCategory(id) => {
+                let Some(db) = &self.db else { return };
+                match db.remove_category(id) {
+                    Ok(()) => {
+                        self.say("Removed. Its works are still on the list.");
+                        self.show_page(Page::Categories, &sender);
+                    }
+                    Err(problem) => self.problem(&problem),
+                }
             }
             Msg::Add => {
                 if self.db.is_some() {

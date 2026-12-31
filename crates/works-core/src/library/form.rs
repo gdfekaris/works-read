@@ -222,6 +222,40 @@ impl PersonEntry {
     }
 }
 
+/// A name as one line of text, for correcting it: "Family, Given" or
+/// "Family, Given, Jr."; an organisation or a single name as it is.
+pub fn name_as_text(name: &PersonName) -> String {
+    match name {
+        PersonName::Personal {
+            family,
+            given,
+            suffix,
+        } => [Some(family), given.as_ref(), suffix.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(Line::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        PersonName::Literal(name) => name.to_string(),
+    }
+}
+
+/// The name typed on one line. With a comma it is a person, family
+/// name first, and a second comma sets off a suffix; with none it is
+/// an organisation or a single name and stands as typed.
+pub fn name_from_text(text: &str) -> Result<PersonName, Invalid> {
+    let mut parts = text.splitn(3, ',').map(str::trim);
+    let family = Line::new(parts.next().unwrap_or("")).map_err(|why| Invalid::new("name", why))?;
+    match (parts.next(), parts.next()) {
+        (None, _) => Ok(PersonName::Literal(family)),
+        (Some(given), suffix) => Ok(PersonName::Personal {
+            family,
+            given: Some(Line::new(given).map_err(|why| Invalid::new("given name", why))?),
+            suffix: line("suffix", suffix.unwrap_or(""))?,
+        }),
+    }
+}
+
 /// What has been typed about a work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkForm {
@@ -649,6 +683,35 @@ mod tests {
         assert_eq!(
             Field::PartOf.label(WorkType::Article),
             "Journal, magazine, or newspaper"
+        );
+    }
+
+    #[test]
+    fn a_name_on_one_line_reads_back_as_itself() {
+        for text in [
+            "Okafor, Ada",
+            "Hale, Tom, Jr.",
+            "Harbor Historical Society",
+            "Le Guin, Una K.",
+        ] {
+            let name = name_from_text(text).unwrap();
+            assert_eq!(name_as_text(&name), text);
+        }
+        assert!(
+            matches!(name_from_text(" Tamsin ").unwrap(), PersonName::Literal(n) if n.as_str() == "Tamsin")
+        );
+        assert!(matches!(
+            name_from_text("Okafor ,  Ada").unwrap(),
+            PersonName::Personal { family, given: Some(given), suffix: None }
+                if family.as_str() == "Okafor" && given.as_str() == "Ada"
+        ));
+        assert_eq!(
+            name_from_text("").unwrap_err().to_string(),
+            "The name is empty."
+        );
+        assert_eq!(
+            name_from_text("Okafor,").unwrap_err().to_string(),
+            "The given name is empty."
         );
     }
 
