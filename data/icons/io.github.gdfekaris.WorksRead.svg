@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs>
+<linearGradient id="cover" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a7d86"/><stop offset="1" stop-color="#1a5a61"/></linearGradient>
+<linearGradient id="spine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#103e43"/><stop offset="0.55" stop-color="#1b5d64"/><stop offset="1" stop-color="#14494f"/></linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ecd07a"/><stop offset="1" stop-color="#c39a36"/></linearGradient>
+<linearGradient id="pages" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3eddd"/><stop offset="1" stop-color="#d8cfba"/></linearGradient>
+</defs>
+<ellipse cx="66" cy="119" rx="44" ry="4" fill="#000" opacity="0.18"/>
+<!-- back cover and the block of pages under the front cover -->
+<rect x="22" y="12" width="88" height="106" rx="7" fill="#0f383d"/>
+<rect x="31" y="101" width="76" height="13" rx="2" fill="url(#pages)"/>
+<g stroke="#b9ad92" stroke-width="0.9"><line x1="33" y1="105" x2="105" y2="105"/><line x1="33" y1="108.5" x2="105" y2="108.5"/><line x1="33" y1="112" x2="105" y2="112"/></g>
+<!-- front cover -->
+<path d="M22 19 a7 7 0 0 1 7 -7 h74 a7 7 0 0 1 7 7 v82 h-80 a8 8 0 0 0 -8 8z" fill="url(#cover)"/>
+<path d="M22 19 a7 7 0 0 1 7 -7 h6 v89 h-5 a8 8 0 0 0 -8 8z" fill="url(#spine)"/>
+<g fill="url(#gold)"><rect x="22" y="24" width="13" height="2.4"/><rect x="22" y="29" width="13" height="1.2"/><rect x="22" y="84" width="13" height="1.2"/><rect x="22" y="88" width="13" height="2.4"/></g>
+<rect x="43" y="21" width="59" height="72" rx="2.5" fill="none" stroke="url(#gold)" stroke-width="2.2"/>
+<rect x="47.5" y="25.5" width="50" height="63" rx="1.2" fill="none" stroke="#d9b655" stroke-width="0.8" opacity="0.8"/>
+<g stroke="#e3c063" stroke-width="2.3" stroke-linecap="round"><line x1="72.50" y1="42.50" x2="72.50" y2="34.00"/><line x1="78.05" y1="43.60" x2="79.77" y2="39.45"/><line x1="82.75" y1="46.75" x2="88.76" y2="40.74"/><line x1="85.90" y1="51.45" x2="90.05" y2="49.73"/><line x1="87.00" y1="57.00" x2="95.50" y2="57.00"/><line x1="85.90" y1="62.55" x2="90.05" y2="64.27"/><line x1="82.75" y1="67.25" x2="88.76" y2="73.26"/><line x1="78.05" y1="70.40" x2="79.77" y2="74.55"/><line x1="72.50" y1="71.50" x2="72.50" y2="80.00"/><line x1="66.95" y1="70.40" x2="65.23" y2="74.55"/><line x1="62.25" y1="67.25" x2="56.24" y2="73.26"/><line x1="59.10" y1="62.55" x2="54.95" y2="64.27"/><line x1="58.00" y1="57.00" x2="49.50" y2="57.00"/><line x1="59.10" y1="51.45" x2="54.95" y2="49.73"/><line x1="62.25" y1="46.75" x2="56.24" y2="40.74"/><line x1="66.95" y1="43.60" x2="65.23" y2="39.45"/></g>
+<circle cx="72.5" cy="57" r="10.5" fill="url(#gold)"/>
+<circle cx="72.5" cy="57" r="6.6" fill="none" stroke="#a9832a" stroke-width="0.9" opacity="0.7"/>
+<path d="M22 19 a7 7 0 0 1 7 -7 h74 a7 7 0 0 1 7 7 v1.5 a7 7 0 0 0 -7 -7 h-74 a7 7 0 0 0 -7 7z" fill="#fff" opacity="0.18"/>
+</svg>
