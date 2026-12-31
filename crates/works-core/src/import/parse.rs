@@ -441,7 +441,7 @@ fn imprint(work: &mut WorkDetails, text: &str) -> Result<(), Unread> {
         work.publication_city = Some(line(city)?);
     }
     if publisher != "n.p." {
-        work.publisher_short = Some(line(publisher)?);
+        work.publisher = Some(line(publisher)?);
     }
     if when != "n.d." && when != "n.d" {
         let year = year(when).ok_or("a year of publication that is not a year")?;
@@ -458,7 +458,7 @@ fn issuer(work: &mut WorkDetails, text: &str) -> Result<(), Unread> {
             if publisher.contains(": ") {
                 return Err("a publisher that reads like a place and publisher");
             }
-            work.publisher_short = Some(line(publisher)?);
+            work.publisher = Some(line(publisher)?);
             work.publication_date = Some(PartialDate::in_year(year));
         }
         None => {

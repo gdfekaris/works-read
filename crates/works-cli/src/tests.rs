@@ -286,7 +286,7 @@ fn a_book_is_added_and_listed_as_a_citation() {
     assert_eq!(
         cli(&data, day(0), &["list"]).unwrap(),
         "2026 (2)\n  Low Tide. N.p.: n.p., n.d. Print.\n  \
-         Okafor, Ada, and Ben Reyes. The Salt Road. Boston: Harbor Books, 2019. Print.\n\
+         Okafor, Ada, and Ben Reyes. The Salt Road. Boston: Harbor, 2019. Print.\n\
          2015 (1)\n  Harbor Historical Society. Annual Report: 2014. N.p.: n.p., n.d. Print."
     );
     let marked = cli(&data, day(0), &["list", "--markdown"]).unwrap();

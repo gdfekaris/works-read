@@ -38,7 +38,7 @@ fn entries_in_the_handbooks_own_form_come_back_unchanged() {
         "Reyes, Ben. *Low Tide*. Boston: Harbor, 2019. Print. Coastal Lives 12.",
         "Reyes, Ben. *Low Tide*. Boston: Harbor, 2019. Print. Coastal Lives Ser. 3.",
         "Reyes, Ben. *Low Tide*. Lakeland: U of Lakeland P, 2019. Print.",
-        "Reyes, Ben. *Low Tide*. Boston: St. Aldan's Press, 2019. Print.",
+        "Reyes, Ben. *Low Tide*. Boston: St. Aldan's Editions, 2019. Print.",
         "Reyes, Ben. *Low Tide*. Boston: Gull-Harbor, 2019. Print.",
         "Reyes, Ben. *Low Tide*. N.p.: Harbor, 2019. Print.",
         "Reyes, Ben. *Low Tide*. Boston: n.p., 2019. Print.",
@@ -64,9 +64,10 @@ fn the_fields_are_the_ones_the_entry_names() {
     assert_eq!(work.original_publication.unwrap().as_str(), "1987");
     assert_eq!(work.edition_statement.unwrap().as_str(), "2nd ed.");
     assert_eq!(work.publication_city.unwrap().as_str(), "Boston");
-    // The old list gives only the short form of a publisher's name.
-    assert_eq!(work.publisher_short.unwrap().as_str(), "Northlight");
-    assert_eq!(work.publisher, None);
+    // The name is kept as the old list prints it. The short form is
+    // the owner's to record; until then the app shortens by rule.
+    assert_eq!(work.publisher.unwrap().as_str(), "Northlight");
+    assert_eq!(work.publisher_short, None);
     assert_eq!(work.publication_date.unwrap().to_string(), "2016");
     assert_eq!(work.format, Format::Print);
     assert_eq!(work.series.unwrap().as_str(), "Northern Voices 4");
@@ -167,7 +168,7 @@ fn an_audiobook_in_the_old_lists_form() {
     .unwrap();
     assert_eq!(read.work.format, Format::Audiobook);
     assert_eq!(
-        read.work.publisher_short.as_ref().unwrap().as_str(),
+        read.work.publisher.as_ref().unwrap().as_str(),
         "Harbor Audio"
     );
     assert_eq!(read.work.publication_city, None);
@@ -199,7 +200,7 @@ fn an_e_book_in_the_old_lists_form() {
     assert_eq!(read.work.format, Format::Ebook);
     assert_eq!(
         cite(&read.work, Style::Mla7).marked(),
-        "Reyes, Ben. *Low Tide*. 1974. N.p.: Harbor Books, 2011. Kindle file."
+        "Reyes, Ben. *Low Tide*. 1974. N.p.: Harbor, 2011. Kindle file."
     );
 }
 
@@ -488,5 +489,22 @@ fn the_opening_of_an_entry_is_its_names_as_written() {
             "Okafor, Ada. A Title. Boston: Harbor, 2019. Print."
         )),
         None
+    );
+}
+
+#[test]
+fn a_publishers_name_is_kept_as_printed_and_cited_shortened() {
+    let read = read_one("Reyes, Ben. *Low Tide*. Boston: Harbor House Books, Inc., 2019. Print.");
+    assert_eq!(
+        read.work.publisher.as_ref().unwrap().as_str(),
+        "Harbor House Books, Inc."
+    );
+    assert_eq!(
+        cite(&read.work, Style::Mla7).marked(),
+        "Reyes, Ben. *Low Tide*. Boston: Harbor, 2019. Print."
+    );
+    assert_eq!(
+        round("Reyes, Ben. *Low Tide*. Lakeland: Lakeland University Press, 2019. Print."),
+        "Reyes, Ben. *Low Tide*. Lakeland: Lakeland UP, 2019. Print."
     );
 }

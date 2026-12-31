@@ -1,10 +1,11 @@
 //! Publishers' names as a citation prints them.
 //!
-//! MLA 7 shortens them hard ("Knopf" for Alfred A. Knopf, Inc.), and
-//! most of that is a judgement no rule can make. So the owner records
-//! the short form, and it is printed as recorded. Only when there is
-//! none are the parts a rule can apply applied here: articles and
-//! business words go, and a university press becomes "U" and "P".
+//! MLA 7 shortens them hard (7.5), and part of that is a judgement no
+//! rule can make: which of a firm's names is the surname to keep. So
+//! the owner may record the short form, and it is printed as recorded.
+//! When there is none, the parts a rule can apply are applied here:
+//! articles, business words, and descriptive words ("Books", "Press",
+//! "House") go, and a university press becomes "U" and "P".
 
 /// Words that say what kind of company a publisher is, dropped from
 /// the end of its name.
@@ -29,6 +30,11 @@ const BUSINESS_WORDS: &[&str] = &[
     "publisher",
     "publishing",
 ];
+
+/// Words that say only that a publisher publishes, dropped from the
+/// end of its name once the business words are gone: "Penguin Books"
+/// is "Penguin". A university press keeps its "Press", as "P".
+const DESCRIPTIVE_WORDS: &[&str] = &["books", "press", "house"];
 
 /// Words that join a business word to the name and go with it:
 /// "Harbor & Co.", "Harbor and Company".
@@ -65,7 +71,19 @@ pub(super) fn shorten(name: &str) -> String {
     let university = words
         .iter()
         .any(|w| w.trim_end_matches(',') == "University");
-    let press = words.last().is_some_and(|w| *w == "Press");
+    let press = university && words.last().is_some_and(|w| *w == "Press");
+    if !press {
+        while words.len() > 1 {
+            let Some(last) = words.last() else { break };
+            if !DESCRIPTIVE_WORDS.contains(&last.to_lowercase().as_str()) {
+                break;
+            }
+            words.pop();
+            if let Some(last) = words.last_mut() {
+                *last = last.trim_end_matches(',');
+            }
+        }
+    }
     let mut out: Vec<String> = Vec::new();
     for (index, word) in words.iter().enumerate() {
         let last = index + 1 == words.len();
@@ -90,8 +108,11 @@ mod tests {
     #[test]
     fn business_words_and_articles_go() {
         for (full, short) in [
-            ("Northlight Books, Inc.", "Northlight Books"),
-            ("The Harbor Press", "Harbor Press"),
+            ("Northlight Books, Inc.", "Northlight"),
+            ("The Harbor Press", "Harbor"),
+            ("Tidewater House", "Tidewater"),
+            ("Tidewater House Books", "Tidewater"),
+            ("Gull Classics", "Gull Classics"),
             ("Harbor & Co.", "Harbor"),
             ("Harbor and Company", "Harbor"),
             ("Lakeland Publishing Company", "Lakeland"),
@@ -113,7 +134,7 @@ mod tests {
             ("Lakeland State University Press", "Lakeland State UP"),
             ("Harbor University Press, Inc.", "Harbor UP"),
             // Not a university press, and a university that is not a press.
-            ("Harbor Press", "Harbor Press"),
+            ("Harbor Press", "Harbor"),
             ("Lakeland University", "Lakeland University"),
         ] {
             assert_eq!(shorten(full), short, "{full}");
@@ -124,6 +145,8 @@ mod tests {
     fn something_of_the_name_is_always_left() {
         assert_eq!(shorten("The"), "The");
         assert_eq!(shorten("Company"), "Company");
+        assert_eq!(shorten("Press"), "Press");
+        assert_eq!(shorten("House Books"), "House");
         assert_eq!(shorten("Inc. Ltd."), "Inc.");
         assert_eq!(shorten("And Company"), "And");
         assert_eq!(shorten(""), "");
