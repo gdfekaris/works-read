@@ -289,18 +289,39 @@ fn lead(entry: &mut Entry, work: &WorkDetails, repeated: bool) -> bool {
 }
 
 /// "2nd ed.", "Rev. ed." (5.5.13). What is stored may be the whole
-/// statement or only the number or word.
+/// statement, the statement as a title page words it ("Second
+/// edition"), or only the number or word.
 fn edition(work: &WorkDetails) -> Option<String> {
     let stated = work.edition_statement.as_ref()?.as_str();
-    if stated.to_lowercase().contains("ed.") {
+    let lower = stated.to_lowercase();
+    if lower.contains("ed.") {
         return Some(stated.to_owned());
     }
-    let short = match stated.to_lowercase().as_str() {
+    // The word itself is dropped, by its length, which lowering the
+    // letters of "edition" does not change.
+    let kind = match lower.strip_suffix("edition") {
+        Some(_) => stated[..stated.len() - "edition".len()].trim_end(),
+        None => stated,
+    };
+    let short = match kind.to_lowercase().as_str() {
+        "first" => "1st",
+        "second" => "2nd",
+        "third" => "3rd",
+        "fourth" => "4th",
+        "fifth" => "5th",
+        "sixth" => "6th",
+        "seventh" => "7th",
+        "eighth" => "8th",
+        "ninth" => "9th",
+        "tenth" => "10th",
         "revised" => "Rev.",
         "abridged" => "Abr.",
         "enlarged" => "Enl.",
-        _ => stated,
+        _ => kind,
     };
+    if short.is_empty() {
+        return None;
+    }
     Some(format!("{short} ed."))
 }
 

@@ -417,6 +417,30 @@ pub(crate) fn all() -> Vec<Case> {
             "Okafor, Ada. *Maps of Small Places*. Rev. ed. Boston: Harbor, 2019. Print.",
         ),
         case(
+            "An edition written out in words",
+            "5.5.13",
+            book("Maps of Small Places")
+                .author("Okafor, Ada")
+                .edition("Second edition"),
+            "Okafor, Ada. *Maps of Small Places*. 2nd ed. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A revised edition written out in words",
+            "5.5.13",
+            book("Maps of Small Places")
+                .author("Okafor, Ada")
+                .edition("Revised Edition"),
+            "Okafor, Ada. *Maps of Small Places*. Rev. ed. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "An edition of another kind, written out",
+            "5.5.13",
+            book("Maps of Small Places")
+                .author("Okafor, Ada")
+                .edition("Anniversary edition"),
+            "Okafor, Ada. *Maps of Small Places*. Anniversary ed. Boston: Harbor, 2019. Print.",
+        ),
+        case(
             "One volume of several",
             "5.5.14",
             book("A History of the Coast")

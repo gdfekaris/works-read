@@ -52,8 +52,8 @@ without a street address.
 the latest copyright or publication year on the copyright page.
 - year_first_published: the year the work first appeared, only where the \
 copyright page states an earlier one.
-- edition: an edition statement such as \"2nd ed.\" or \"Revised edition\", \
-only if one is printed. A first edition is null.
+- edition: an edition statement, only if one is printed, shortened as a \
+citation gives it: \"2nd ed.\", \"Rev. ed.\". A first edition is null.
 - volume: the volume number, only for a numbered volume of a larger work.
 - series: the name of a series the book is published in, if printed.
 - isbn: the ISBN of this book as printed, digits and hyphens only. Where \
