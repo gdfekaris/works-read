@@ -34,6 +34,8 @@ pub enum Why {
     Repeated,
     OutsideYearRead,
     BadRuns,
+    /// Neither a date nor a year, where either would do.
+    FinishedFormat,
 }
 
 impl fmt::Display for Why {
@@ -58,6 +60,7 @@ impl fmt::Display for Why {
             Self::IdentityFormat => f.write_str("is not a record identity"),
             Self::Repeated => f.write_str("names the same thing twice"),
             Self::OutsideYearRead => f.write_str("is not in the year the work was read"),
+            Self::FinishedFormat => f.write_str("must be a date, YYYY-MM-DD, or a year alone"),
             Self::BadRuns => f.write_str("is marked outside the text or out of order"),
         }
     }

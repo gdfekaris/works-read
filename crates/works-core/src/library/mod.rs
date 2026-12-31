@@ -2,4 +2,5 @@
 //! it can be tested without a window: which entries are listed, under
 //! what headings, in what order.
 
+pub mod form;
 pub mod view;
