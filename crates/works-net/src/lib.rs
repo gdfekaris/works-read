@@ -5,6 +5,9 @@
 #![forbid(unsafe_code)]
 
 mod base64;
+pub mod extract;
+#[cfg(test)]
+mod fake;
 pub mod http;
 pub mod messages;
 pub mod retry;

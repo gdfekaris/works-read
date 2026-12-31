@@ -1,51 +1,12 @@
-use std::cell::RefCell;
 use std::time::Duration;
 
 use super::*;
+use crate::fake::{Fake, response};
 
 const KEY: &str = "sk-ant-api03-TESTONLY-notarealkey-0000";
 
 fn key() -> ApiKey {
     ApiKey::new(KEY.into()).unwrap()
-}
-
-/// Stands in for the network: records what was sent and answers from a
-/// list.
-struct Fake {
-    answers: RefCell<Vec<Result<Response, NetError>>>,
-    sent: RefCell<Vec<Request>>,
-}
-
-impl Fake {
-    fn answering(mut answers: Vec<Result<Response, NetError>>) -> Self {
-        answers.reverse();
-        Self {
-            answers: RefCell::new(answers),
-            sent: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Transport for Fake {
-    fn send(&self, request: Request) -> Result<Response, NetError> {
-        self.sent.borrow_mut().push(request);
-        self.answers
-            .borrow_mut()
-            .pop()
-            .unwrap_or(Err(NetError::Network))
-    }
-
-    fn patience(&self) -> f64 {
-        0.0
-    }
-}
-
-fn response(status: u16, body: &str) -> Result<Response, NetError> {
-    Ok(Response {
-        status,
-        retry_after: None,
-        body: body.as_bytes().to_vec(),
-    })
 }
 
 fn jpeg() -> Vec<u8> {
