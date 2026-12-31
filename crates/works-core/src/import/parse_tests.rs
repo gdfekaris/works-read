@@ -384,8 +384,8 @@ fn brackets_that_are_a_note_and_brackets_that_are_not() {
     assert_eq!(read.work.notes, None);
     // Brackets set against a word are part of the word.
     assert_eq!(
-        round("Varga, Ilse. *Foams*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."),
-        "Varga, Ilse. *Foams*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."
+        round("Varga, Ilse. *Thaw*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."),
+        "Varga, Ilse. *Thaw*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."
     );
     assert!(refused("Okafor, Ada. *Tide*. (One note of some length.) Boston: Harbor, 2014. Print. (And a second note.)").contains("more than one note"));
     assert!(

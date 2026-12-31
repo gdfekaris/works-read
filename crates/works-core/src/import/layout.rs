@@ -274,7 +274,7 @@ pub(crate) mod tests {
         let (kinds, _) = laid_out(&[
             "2021",
             "*Books*",
-            "*Beowulf*.",
+            "*Saga*.",
             "Anon. Untitled.",
             "& Other Things",
         ]);

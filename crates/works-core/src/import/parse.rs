@@ -472,7 +472,7 @@ fn issuer(work: &mut WorkDetails, text: &str) -> Result<(), Unread> {
 /// Takes a note in brackets out of an entry: "(Collects issues 1-6 of
 /// the comic …)". A note opens with a bracket after a space, runs to
 /// the bracket that closes it, brackets within it and all, and is of
-/// some length. Brackets set against a word ("Semiotext(e)") and the
+/// some length. Brackets set against a word ("Harbortext(e)") and the
 /// short marks after a name ("(w)") are not notes and stay.
 ///
 /// Gives back the entry without the note, and the note.
@@ -704,7 +704,7 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
             issuer(work, part)?;
             placed = true;
             no_place = true;
-            // "Burbank, DC Comics, 2022" is a place and a publisher
+            // "Boston, Harbor, 2022" is a place and a publisher
             // with a comma for the colon, not a publisher's name.
             lone_publisher = !part
                 .rsplit_once(", ")
