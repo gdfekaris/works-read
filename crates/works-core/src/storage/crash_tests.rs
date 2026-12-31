@@ -5,27 +5,57 @@ use super::tests::{now, temp_data};
 use crate::model::tests::line;
 use crate::{Database, ReadingDetails, WorkDetails};
 
+/// A reading list of a full entry and 150 more with long notes, enough
+/// to fill a few hundred pages of the file.
 fn seeded(name: &str) -> (crate::paths::DataDir, Database) {
     let dir = temp_data(name);
     let db = Database::open(&dir, now()).unwrap();
     db.add_entry(&full_work(), &full_reading(), now()).unwrap();
-    for n in 0..20 {
-        let work = WorkDetails::new(line(&format!("Made-Up Title {n}")));
-        db.add_entry(&work, &ReadingDetails::in_year(year(2000 + n)), now())
-            .unwrap();
+    let (work, _) = db
+        .add_entry(
+            &WorkDetails::new(line("Made-Up Title")),
+            &ReadingDetails::in_year(year(2020)),
+            now(),
+        )
+        .unwrap();
+    // The rest in one transaction, since each one alone waits for the
+    // disk.
+    let tx = db.conn.unchecked_transaction().unwrap();
+    for n in 0..150 {
+        tx.execute(
+            "INSERT INTO work (uuid, title, notes, created_at, updated_at)
+             SELECT printf('00000000-0000-4000-9000-%012d', ?1), title || ' ' || ?1, ?2,
+                    created_at, updated_at
+             FROM work WHERE id = ?3",
+            rusqlite::params![n, "x".repeat(3000), work.0],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO reading (uuid, work_id, year_read, created_at, updated_at)
+             SELECT printf('00000000-0000-4000-a000-%012d', ?1), last_insert_rowid(), 2020,
+                    created_at, updated_at
+             FROM work WHERE id = ?2",
+            rusqlite::params![n, work.0],
+        )
+        .unwrap();
     }
+    tx.commit().unwrap();
+    assert_eq!(db.entries().unwrap().len(), 152);
     (dir, db)
 }
 
-/// Starts a large change and leaves it unfinished: hundreds of new
-/// works and a change to every existing one, none of it committed.
+/// Starts a large change and leaves it unfinished: every existing work
+/// rewritten and hundreds of new ones added, none of it committed.
 fn half_done_change(db: &Database) -> rusqlite::Transaction<'_> {
     // A cache of a few pages, so the change cannot stay in memory and
     // must reach the database file before it is committed.
     db.conn.pragma_update(None, "cache_size", 4).unwrap();
     let tx = db.conn.unchecked_transaction().unwrap();
-    tx.execute("UPDATE work SET title = 'Overwritten'", [])
-        .unwrap();
+    tx.execute(
+        "UPDATE work SET title = 'Overwritten', notes = replace(notes, 'x', 'y')",
+        [],
+    )
+    .unwrap();
     for n in 0..400 {
         tx.execute(
             "INSERT INTO work (uuid, title, notes, created_at, updated_at)
