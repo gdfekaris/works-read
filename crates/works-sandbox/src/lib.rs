@@ -54,11 +54,16 @@ const FAMILIES: [i32; 3] = [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6];
 /// A call made through another architecture's system call table, such as
 /// the 32-bit one on x86_64, ends the process, since the rules above
 /// would not see it.
-fn filter() -> Result<BpfProgram, Error> {
+fn filter(families: &[i32]) -> Result<BpfProgram, Error> {
     let other_family = || -> Result<Vec<SeccompRule>, Error> {
+        // With no family allowed there is nothing to compare: a list of
+        // no rules refuses the call whatever its arguments.
+        if families.is_empty() {
+            return Ok(Vec::new());
+        }
         // A rule's conditions must all hold, so this matches a family
         // that is none of those allowed.
-        let conditions = FAMILIES
+        let conditions = families
             .iter()
             .map(|family| {
                 SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Ne, *family as u64)
@@ -97,7 +102,17 @@ fn filter() -> Result<BpfProgram, Error> {
 /// ends, and also sets "no new privileges", so nothing the process starts
 /// can shed it.
 pub fn limit_sockets() -> Result<(), Error> {
-    let program = filter()?;
+    let program = filter(&FAMILIES)?;
+    seccompiler::apply_filter_all_threads(&program)
+        .map_err(|e| error("the kernel refused the filter", e))
+}
+
+/// Stops every thread of the process, now and from now on, from opening
+/// any socket at all, or setting up io_uring. For a program that works
+/// only on local files, such as the command-line tool. Like
+/// [`limit_sockets`], it cannot be undone.
+pub fn deny_sockets() -> Result<(), Error> {
+    let program = filter(&[])?;
     seccompiler::apply_filter_all_threads(&program)
         .map_err(|e| error("the kernel refused the filter", e))
 }
@@ -131,6 +146,17 @@ fn write_access() -> landlock::BitFlags<AccessFs> {
 /// keep their old rights; it refuses, changing nothing, if another thread
 /// is running. Like the socket filter, it cannot be undone.
 pub fn limit_access(writable: &[&Path]) -> Result<Enforced, Error> {
+    restrict(writable, true)
+}
+
+/// [`limit_access`] for a program that never uses the network: files
+/// change only beneath `writable`, and TCP neither connects nor listens,
+/// on any port.
+pub fn limit_writes(writable: &[&Path]) -> Result<Enforced, Error> {
+    restrict(writable, false)
+}
+
+fn restrict(writable: &[&Path], https: bool) -> Result<Enforced, Error> {
     match threads() {
         Some(1) => {}
         Some(n) => {
@@ -143,7 +169,7 @@ pub fn limit_access(writable: &[&Path]) -> Result<Enforced, Error> {
     let access = write_access();
     let fail = |e: landlock::RulesetError| error("the kernel refused the file limits", e);
     let existing = writable.iter().filter(|p| p.exists());
-    let status = Ruleset::default()
+    let ruleset = Ruleset::default()
         .handle_access(access)
         .map_err(fail)?
         .handle_access(AccessNet::from_all(ABI::V5))
@@ -151,11 +177,17 @@ pub fn limit_access(writable: &[&Path]) -> Result<Enforced, Error> {
         .create()
         .map_err(fail)?
         .add_rules(path_beneath_rules(existing, access))
-        .map_err(fail)?
-        .add_rule(NetPort::new(HTTPS_PORT, AccessNet::ConnectTcp))
-        .map_err(fail)?
-        .restrict_self()
         .map_err(fail)?;
+    // TCP is refused unless a rule allows it, so with no rule added
+    // none is allowed.
+    let ruleset = if https {
+        ruleset
+            .add_rule(NetPort::new(HTTPS_PORT, AccessNet::ConnectTcp))
+            .map_err(fail)?
+    } else {
+        ruleset
+    };
+    let status = ruleset.restrict_self().map_err(fail)?;
     Ok(match status.ruleset {
         RulesetStatus::FullyEnforced => Enforced::Fully,
         RulesetStatus::PartiallyEnforced => Enforced::Partly,
