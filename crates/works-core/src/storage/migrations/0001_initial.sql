@@ -52,7 +52,10 @@ CREATE TABLE work (
     publisher                 TEXT CHECK (publisher <> ''),
     publisher_short           TEXT CHECK (publisher_short <> ''),
     publication_city          TEXT CHECK (publication_city <> ''),
-    original_publication_year INTEGER CHECK (original_publication_year BETWEEN 1 AND 9999),
+    -- When it first appeared, for a later publication of it: a year,
+    -- or years such as '1964-66' or '1943, 1963'.
+    original_publication      TEXT CHECK (
+        original_publication GLOB '[0-9][0-9][0-9][0-9]*'),
     edition_statement         TEXT CHECK (edition_statement <> ''),
     volume                    TEXT CHECK (volume <> ''),
     series                    TEXT CHECK (series <> ''),
@@ -84,7 +87,8 @@ CREATE TABLE work_contributor (
     person_id INTEGER NOT NULL REFERENCES person (id),
     role      TEXT NOT NULL CHECK (role IN (
         'author', 'editor', 'translator', 'illustrator', 'narrator',
-        'introduction', 'director', 'performer')),
+        'introduction', 'director', 'performer', 'writer', 'artist',
+        'penciller', 'inker', 'colorist', 'letterer')),
     PRIMARY KEY (work_id, position),
     UNIQUE (work_id, person_id, role)
 ) STRICT;

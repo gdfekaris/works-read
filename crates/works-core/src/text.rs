@@ -24,6 +24,7 @@ pub enum Why {
     UnknownWord,
     DateFormat,
     PartialDateFormat,
+    FirstPublishedFormat,
     NoSuchDate,
     TimeFormat,
     NotAnIsbn,
@@ -46,6 +47,9 @@ impl fmt::Display for Why {
             Self::DateFormat => f.write_str("must be written as YYYY-MM-DD"),
             Self::PartialDateFormat => {
                 f.write_str("must be written as YYYY, YYYY-MM, or YYYY-MM-DD")
+            }
+            Self::FirstPublishedFormat => {
+                f.write_str("must be a year, or years such as 1964-66 or 1943, 1963")
             }
             Self::NoSuchDate => f.write_str("is a date that does not exist"),
             Self::TimeFormat => f.write_str("must be written as YYYY-MM-DDTHH:MM:SSZ"),

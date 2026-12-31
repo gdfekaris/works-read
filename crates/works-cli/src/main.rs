@@ -11,8 +11,9 @@ use std::time::SystemTime;
 use works_core::mla::{Style, cite};
 use works_core::paths::DataDir;
 use works_core::{
-    BackupOutcome, Contributor, DataFile, Database, Date, Entry, Format, Invalid, Isbn13, Line,
-    PartialDate, PersonName, Prose, Rating, ReadingDetails, Role, Timestamp, WorkDetails, Year,
+    BackupOutcome, Contributor, DataFile, Database, Date, Entry, FirstPublished, Format, Invalid,
+    Isbn13, Line, PartialDate, PersonName, Prose, Rating, ReadingDetails, Role, Timestamp,
+    WorkDetails, Year,
 };
 use works_sandbox::Enforced;
 
@@ -48,14 +49,16 @@ Options for add:
   --author <name>          \"Family, Given\", or a single name as it
                            stands; repeat for more. The same goes for
   --editor, --translator, --illustrator, --introduction, --narrator,
-  --director, --performer
+  --director, --performer, and for a comic --writer, --artist,
+  --penciller, --inker, --colorist, --letterer
   --publisher <text>       As printed, and
   --short-publisher <text> as a citation shortens it
   --city <text>
   --year <year>            Year of publication, or
   --date <date>            YYYY-MM or YYYY-MM-DD where a citation
                            gives more than the year
-  --first-published <year> For a book published again
+  --first-published <years> For a book published again: 1813, or
+                           1964-66
   --edition <text>         \"2nd\", \"Revised\"
   --volume <text>
   --series <text>
@@ -179,7 +182,8 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
         };
         match option {
             "--author" | "--editor" | "--translator" | "--illustrator" | "--introduction"
-            | "--narrator" | "--director" | "--performer" => {
+            | "--narrator" | "--director" | "--performer" | "--writer" | "--artist"
+            | "--penciller" | "--inker" | "--colorist" | "--letterer" => {
                 let role: Role = option
                     .trim_start_matches("--")
                     .parse()
@@ -216,15 +220,10 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
                 work.accessed_on = Some(day);
             }
             "--first-published" => {
-                let year = value
+                let years: FirstPublished = value
                     .parse()
-                    .map_err(|_| format!("{option}: not a year"))
-                    .and_then(|n| {
-                        Year::new(n).map_err(|why| {
-                            refused(option, Invalid::new("year first published", why))
-                        })
-                    })?;
-                work.original_publication_year = Some(year);
+                    .map_err(|why| refused(option, Invalid::new("year first published", why)))?;
+                work.original_publication = Some(years);
             }
             "--subtitle" => work.subtitle = Some(line("subtitle")?),
             "--publisher" => work.publisher = Some(line("publisher")?),

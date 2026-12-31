@@ -264,6 +264,78 @@ impl From<PartialDate> for String {
     }
 }
 
+/// When a work first appeared, for one published again later: a
+/// year, or as much as the owner records of a longer history, such as
+/// "1964-66" for a serial or "1943, 1963" for a revised text.
+///
+/// Always begins with a four-digit year, and holds nothing but years,
+/// hyphens or dashes between them, and commas.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FirstPublished(String);
+
+impl FirstPublished {
+    pub fn in_year(year: Year) -> Self {
+        Self(format!("{:04}", year.0))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The year it first appeared.
+    pub fn first_year(&self) -> Year {
+        // The text was checked to begin with a valid year.
+        Year(number(&self.0.as_bytes()[..4]).unwrap_or(1))
+    }
+}
+
+impl FromStr for FirstPublished {
+    type Err = Why;
+
+    fn from_str(s: &str) -> Result<Self, Why> {
+        // Each stretch between commas is a year, or a year, a hyphen
+        // or dash, and one to four more digits.
+        let span = |text: &str| {
+            let (from, to) = match text.split_once(['-', '–']) {
+                Some((from, to)) => (from, Some(to)),
+                None => (text, None),
+            };
+            let year = from.len() == 4
+                && number(from.as_bytes()).is_some_and(|y| Year::new(i64::from(y)).is_ok());
+            let rest = to.is_none_or(|to| {
+                (1..=4).contains(&to.len()) && to.bytes().all(|b| b.is_ascii_digit())
+            });
+            year && rest
+        };
+        if s.len() <= 60 && s.split(", ").all(span) {
+            Ok(Self(s.to_owned()))
+        } else {
+            Err(Why::FirstPublishedFormat)
+        }
+    }
+}
+
+impl TryFrom<String> for FirstPublished {
+    type Error = Why;
+
+    fn try_from(text: String) -> Result<Self, Why> {
+        text.parse()
+    }
+}
+
+impl From<FirstPublished> for String {
+    fn from(years: FirstPublished) -> String {
+        years.0
+    }
+}
+
+impl fmt::Display for FirstPublished {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// A year: of publication, or the one a work was finished in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
@@ -537,6 +609,50 @@ mod tests {
         }
         assert!(serde_json::from_str::<PartialDate>("\"2016-05\"").is_ok());
         assert!(serde_json::from_str::<PartialDate>("2016").is_err());
+    }
+
+    #[test]
+    fn a_first_publication_is_a_year_or_a_short_history_of_years() {
+        for text in [
+            "1813",
+            "1964-66",
+            "2011-2013",
+            "2000-5",
+            "1943, 1963",
+            "1938–1940",
+            "1999, 2001-03, 2010",
+        ] {
+            let parsed: FirstPublished = text.parse().unwrap();
+            assert_eq!(parsed.to_string(), text);
+        }
+        let serial: FirstPublished = "1964-66".parse().unwrap();
+        assert_eq!(serial.first_year().get(), 1964);
+        assert_eq!(
+            FirstPublished::in_year(Year::new(1813).unwrap()).as_str(),
+            "1813"
+        );
+        for text in [
+            "",
+            "813",
+            "18133",
+            "1964-",
+            "1964-66777",
+            "1964 - 66",
+            "c. 1600",
+            "1943,1963",
+            "1943, ",
+            "0000",
+            "about 1900",
+            "１９６４",
+        ] {
+            assert_eq!(
+                text.parse::<FirstPublished>(),
+                Err(Why::FirstPublishedFormat),
+                "{text:?}"
+            );
+        }
+        assert!(serde_json::from_str::<FirstPublished>("\"1964-66\"").is_ok());
+        assert!(serde_json::from_str::<FirstPublished>("1964").is_err());
     }
 
     #[test]

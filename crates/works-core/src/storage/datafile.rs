@@ -35,14 +35,16 @@
 //!   known: `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`), `accessed_on` (the
 //!   date a web page was read), `publisher` (as printed),
 //!   `publisher_short` (as cited), `publication_city`,
-//!   `original_publication_year`, `edition_statement`, `volume`,
+//!   `original_publication` (a year, or years such as `1964-66`),
+//!   `edition_statement`, `volume`,
 //!   `series`, `medium`, `isbn13` (13 digits), `language`,
 //!   `page_count`, `notes`, `citation_override` (a citation typed by
 //!   hand, in which asterisks mark italics), `needs_review`.
 //!   `contributors` lists, in the order printed on the work, a
 //!   `person` (a uuid from people) and a `role`: author, editor,
-//!   translator, illustrator, narrator, introduction, director, or
-//!   performer. `categories` lists uuids from categories.
+//!   translator, illustrator, narrator, introduction, director,
+//!   performer, or for a comic writer, artist, penciller, inker,
+//!   colorist, or letterer. `categories` lists uuids from categories.
 //!   `attributes` are soft facts for statistics, each a `key`, a
 //!   `value`, a `source` (owner, catalog, or model) and whether the
 //!   owner `confirmed` it. `deleted_at` is set if the work is in the
@@ -79,8 +81,8 @@ use super::records::{
 };
 use crate::model::{LegacyDetails, PersonName, ReadingDetails, Verbatim, WorkDetails};
 use crate::{
-    AttributeSource, Date, Error, Format, Isbn13, LegacyStatus, Line, PartialDate, Prose, Rating,
-    Role, Timestamp, Uid, WorkType, Year,
+    AttributeSource, Date, Error, FirstPublished, Format, Isbn13, LegacyStatus, Line, PartialDate,
+    Prose, Rating, Role, Timestamp, Uid, WorkType, Year,
 };
 
 /// What the `format` field of every data file says.
@@ -184,7 +186,7 @@ pub struct WorkRecord {
     pub publisher: Option<Line>,
     pub publisher_short: Option<Line>,
     pub publication_city: Option<Line>,
-    pub original_publication_year: Option<Year>,
+    pub original_publication: Option<FirstPublished>,
     pub edition_statement: Option<Line>,
     pub volume: Option<Line>,
     pub series: Option<Line>,
@@ -467,7 +469,7 @@ impl WorkRecord {
             publisher: self.publisher.clone(),
             publisher_short: self.publisher_short.clone(),
             publication_city: self.publication_city.clone(),
-            original_publication_year: self.original_publication_year,
+            original_publication: self.original_publication.clone(),
             edition_statement: self.edition_statement.clone(),
             volume: self.volume.clone(),
             series: self.series.clone(),
@@ -593,7 +595,7 @@ impl Database {
                 publisher: d.publisher,
                 publisher_short: d.publisher_short,
                 publication_city: d.publication_city,
-                original_publication_year: d.original_publication_year,
+                original_publication: d.original_publication,
                 edition_statement: d.edition_statement,
                 volume: d.volume,
                 series: d.series,

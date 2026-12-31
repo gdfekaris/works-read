@@ -384,7 +384,7 @@ pub(crate) mod tests {
         refused("UPDATE work SET title = ''");
         refused("UPDATE work SET isbn13 = '97803064061'");
         refused("UPDATE work SET isbn13 = '978030640615X'");
-        refused("UPDATE work SET original_publication_year = 0");
+        refused("UPDATE work SET original_publication = 'c. 1600'");
         refused("UPDATE work SET publication_date = '5 May 2016'");
         refused("UPDATE work SET publication_date = '2016-5'");
         refused("UPDATE work SET accessed_on = '2016-05'");

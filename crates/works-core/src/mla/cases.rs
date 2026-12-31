@@ -111,7 +111,7 @@ impl Make {
         self.with(|w| w.publication_date = None)
     }
     pub(crate) fn first_published(self, year: i64) -> Self {
-        self.with(|w| w.original_publication_year = Some(crate::Year::new(year).unwrap()))
+        self.with(|w| w.original_publication = Some(year.to_string().parse().unwrap()))
     }
     pub(crate) fn accessed(self, text: &str) -> Self {
         self.with(|w| w.accessed_on = Some(text.parse().unwrap()))

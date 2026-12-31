@@ -329,9 +329,10 @@ fn book(work: &WorkDetails, repeated: bool) -> Citation {
     // A book published again gives its first year after the title
     // (5.5.16).
     let reissued = work
-        .original_publication_year
+        .original_publication
+        .as_ref()
         .filter(|first| Some(first.to_string()) != year(work));
-    entry.optional(reissued.map(|first| first.to_string()));
+    entry.optional(reissued.map(ToString::to_string));
     let mut roles = vec![
         Role::Translator,
         Role::Illustrator,

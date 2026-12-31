@@ -160,7 +160,7 @@ pub(super) fn write_work_fields(
              accessed_on = :accessed_on,
              publisher = :publisher, publisher_short = :publisher_short,
              publication_city = :publication_city,
-             original_publication_year = :original_publication_year,
+             original_publication = :original_publication,
              edition_statement = :edition_statement, volume = :volume, series = :series,
              format = :format, medium = :medium, isbn13 = :isbn13, language = :language,
              page_count = :page_count, notes = :notes,
@@ -180,7 +180,10 @@ pub(super) fn write_work_fields(
             ":publisher": text(&details.publisher),
             ":publisher_short": text(&details.publisher_short),
             ":publication_city": text(&details.publication_city),
-            ":original_publication_year": details.original_publication_year.map(Year::get),
+            ":original_publication": details
+                .original_publication
+                .as_ref()
+                .map(|years| years.as_str().to_owned()),
             ":edition_statement": text(&details.edition_statement),
             ":volume": text(&details.volume),
             ":series": text(&details.series),
@@ -305,7 +308,7 @@ pub(super) fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
             "SELECT uuid, work_type, title, subtitle, container_title, container_number,
                     location, publication_date, accessed_on, publisher, publisher_short,
                     publication_city,
-                    original_publication_year, edition_statement, volume,
+                    original_publication, edition_statement, volume,
                     series, format, medium, isbn13, language, page_count, notes,
                     citation_override, needs_review, created_at, updated_at, deleted_at
              FROM work WHERE id = ?1",
@@ -324,7 +327,7 @@ pub(super) fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
                     publisher: stored_opt(row, "publisher")?,
                     publisher_short: stored_opt(row, "publisher_short")?,
                     publication_city: stored_opt(row, "publication_city")?,
-                    original_publication_year: year_opt(row, "original_publication_year")?,
+                    original_publication: stored_opt(row, "original_publication")?,
                     edition_statement: stored_opt(row, "edition_statement")?,
                     volume: stored_opt(row, "volume")?,
                     series: stored_opt(row, "series")?,

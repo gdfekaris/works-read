@@ -32,7 +32,7 @@ pub(crate) fn full_work() -> WorkDetails {
         publisher: Some(line("Northlight Books, Inc.")),
         publisher_short: Some(line("Northlight")),
         publication_city: Some(line("Boston")),
-        original_publication_year: Some(year(1987)),
+        original_publication: Some("1987, 1990-91".parse().unwrap()),
         edition_statement: Some(line("2nd ed.")),
         volume: Some(line("2")),
         series: Some(line("Northern Voices")),

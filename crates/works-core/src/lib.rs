@@ -17,7 +17,7 @@ pub mod paths;
 pub mod storage;
 pub mod text;
 
-pub use date::{Date, PartialDate, Timestamp, Year};
+pub use date::{Date, FirstPublished, PartialDate, Timestamp, Year};
 pub use error::Error;
 pub use ident::Uid;
 pub use isbn::Isbn13;

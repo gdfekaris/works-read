@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use crate::text::{Invalid, Why};
 use crate::{
-    AttributeSource, Date, Format, Isbn13, LegacyStatus, Line, PartialDate, Prose, Rating, Role,
-    Timestamp, Uid, WorkType, Year,
+    AttributeSource, Date, FirstPublished, Format, Isbn13, LegacyStatus, Line, PartialDate, Prose,
+    Rating, Role, Timestamp, Uid, WorkType, Year,
 };
 
 macro_rules! row_id {
@@ -112,7 +112,8 @@ pub struct WorkDetails {
     /// The shortened form of the publisher that a citation shows.
     pub publisher_short: Option<Line>,
     pub publication_city: Option<Line>,
-    pub original_publication_year: Option<Year>,
+    /// When it first appeared, if this is a later publication of it.
+    pub original_publication: Option<FirstPublished>,
     pub edition_statement: Option<Line>,
     pub volume: Option<Line>,
     pub series: Option<Line>,
@@ -150,7 +151,7 @@ impl WorkDetails {
             publisher: None,
             publisher_short: None,
             publication_city: None,
-            original_publication_year: None,
+            original_publication: None,
             edition_statement: None,
             volume: None,
             series: None,
