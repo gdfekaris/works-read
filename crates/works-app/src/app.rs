@@ -720,9 +720,19 @@ impl SimpleComponent for App {
             toasts,
             trash: None,
         };
+        #[cfg(feature = "preview")]
+        let started = std::time::Instant::now();
         model.load();
+        #[cfg(feature = "preview")]
+        eprintln!(
+            "preview: read {} entries in {:?}",
+            model.entries.len(),
+            started.elapsed()
+        );
         model.fill_years();
         model.refresh();
+        #[cfg(feature = "preview")]
+        eprintln!("preview: list ready after {:?}", started.elapsed());
 
         #[cfg(feature = "preview")]
         crate::preview::after_start(&window, &sender);
@@ -737,7 +747,11 @@ impl SimpleComponent for App {
             Msg::Search(text) => {
                 if self.options.search != text {
                     self.options.search = text;
+                    #[cfg(feature = "preview")]
+                    let started = std::time::Instant::now();
                     self.refresh();
+                    #[cfg(feature = "preview")]
+                    eprintln!("preview: searched in {:?}", started.elapsed());
                 }
             }
             Msg::GroupBy(grouping) => {
