@@ -60,7 +60,7 @@ impl fmt::Display for Why {
             Self::IdentityFormat => f.write_str("is not a record identity"),
             Self::Repeated => f.write_str("names the same thing twice"),
             Self::OutsideYearRead => f.write_str("is not in the year the work was read"),
-            Self::FinishedFormat => f.write_str("must be a date, YYYY-MM-DD, or a year alone"),
+            Self::FinishedFormat => f.write_str("must be a date, MM-DD-YYYY, or a year alone"),
             Self::BadRuns => f.write_str("is marked outside the text or out of order"),
         }
     }

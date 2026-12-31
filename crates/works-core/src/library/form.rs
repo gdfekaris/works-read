@@ -81,6 +81,114 @@ impl Field {
             (Self::CiteAs, _) => "Cite as (typed by hand; *asterisks* for italics)",
         }
     }
+    /// What the field is for, in a sentence or two, for the form to
+    /// show when the pointer rests on it.
+    pub fn help(self, kind: WorkType) -> &'static str {
+        match (self, kind) {
+            (Self::Title, _) => {
+                "The title as printed on the title page, without the subtitle. \
+                 The citation adds the italics or quotation marks."
+            }
+            (Self::Subtitle, _) => {
+                "What follows the title after a colon on the title page. Leave out the colon."
+            }
+            (Self::PartOf, WorkType::Article) => {
+                "The name of the journal, magazine, or newspaper the article appeared in."
+            }
+            (Self::PartOf, WorkType::Web) => "The name of the website the page belongs to.",
+            (Self::PartOf, WorkType::Television) => {
+                "The name of the programme, when the title above is one episode of it."
+            }
+            (Self::PartOf, WorkType::Book) => {
+                "Only for a book printed inside a larger one, such as a novel in an omnibus: \
+                 the title of the larger volume. Usually empty."
+            }
+            (Self::PartOf, _) => {
+                "The title of the book, anthology, or collection this piece was read in."
+            }
+            (Self::Number, _) => {
+                "The volume and issue of the journal or magazine, as in 12.3 for volume 12, issue 3."
+            }
+            (Self::Location, WorkType::Performance) => {
+                "The theatre or hall where the performance was seen."
+            }
+            (Self::Location, WorkType::Television) => {
+                "The local station it was watched on, if one applies."
+            }
+            (Self::Location, _) => {
+                "The pages this piece takes up in the larger work, as in 45-67. \
+                 Empty for a whole book."
+            }
+            (Self::Publisher, WorkType::Film | WorkType::Recording) => {
+                "The company that distributed it, in full, as printed on the case or in the credits."
+            }
+            (Self::Publisher, WorkType::Television) => "The network that broadcast it.",
+            (Self::Publisher, WorkType::Web) => {
+                "The organisation that publishes or sponsors the site."
+            }
+            (Self::Publisher, _) => {
+                "The publisher's full name as printed on the title page. It is kept for the \
+                 record; the citation uses the short form below."
+            }
+            (Self::PublisherShort, _) => {
+                "The publisher's name as MLA cites it: without Inc., Co., Books, Press, or first \
+                 names, and with UP for University Press. Left empty, it is worked out from \
+                 the full name."
+            }
+            (Self::City, _) => "The city of publication. When several are printed, use the first.",
+            (Self::Published, WorkType::Performance) => {
+                "The day the performance was seen, as 2026-12-31."
+            }
+            (Self::Published, WorkType::Television) => {
+                "The day it was broadcast, as 2026-12-31, or the year alone."
+            }
+            (Self::Published, _) => {
+                "When this edition was published. A book takes the year alone, as in 2019. \
+                 A magazine or newspaper takes 2019-03 or 2019-03-14."
+            }
+            (Self::FirstPublished, _) => {
+                "The year the work first appeared, when the copy read is a later edition or a \
+                 reprint. Empty for a first edition."
+            }
+            (Self::Accessed, _) => "The day the page was read on the web, as 2026-12-31.",
+            (Self::Edition, _) => {
+                "The edition, when the book names one, as in 2nd or Rev. Empty for a first edition."
+            }
+            (Self::Volume, _) => "The number of this volume in a work of several volumes, as in 2.",
+            (Self::Series, _) => {
+                "The name of the series the book belongs to, with its number in the series if \
+                 it has one."
+            }
+            (Self::Format, _) => "Whether it was read in print, as an e-book, or as an audiobook.",
+            (Self::Medium, _) => {
+                "The medium the citation ends with, only when it is not the usual one for the \
+                 form chosen, as in DVD or Kindle file."
+            }
+            (Self::Isbn, _) => {
+                "The ISBN of this edition, from the copyright page or the back cover. \
+                 It is not printed in the citation."
+            }
+            (Self::Language, _) => {
+                "The language it was read in. It is not printed in the citation."
+            }
+            (Self::PageCount, _) => {
+                "How many pages it has. It is not printed in the citation; it is kept for \
+                 the statistics."
+            }
+            (Self::Categories, _) => {
+                "Your own labels for the work, such as fiction or history, separated by commas. \
+                 They are not printed in the citation."
+            }
+            (Self::Notes, _) => {
+                "Anything worth remembering about the work itself. Not printed in the citation."
+            }
+            (Self::CiteAs, _) => {
+                "A citation typed by hand, used word for word in place of the one built from \
+                 the fields. Put *asterisks* around what should be italic. Leave it empty \
+                 unless the built citation cannot be made right."
+            }
+        }
+    }
 }
 
 /// The fields a kind of work has, in the order the form shows them.
@@ -469,10 +577,46 @@ impl WorkForm {
     }
 }
 
+/// A day the way the owner writes one: month, day, year.
+pub fn month_day_year(day: Date) -> String {
+    format!(
+        "{:02}-{:02}-{:04}",
+        day.month(),
+        day.day(),
+        day.year().get()
+    )
+}
+
+/// A day typed month first, with hyphens or slashes between the parts.
+/// Year first is read too, since four digits in front can mean nothing
+/// else and that is how a day is written in the data file.
+fn typed_day(typed: &str) -> Result<Date, Why> {
+    let parts: Vec<&str> = typed.split(['-', '/']).collect();
+    let number = |part: &str, most: usize| -> Option<u16> {
+        ((1..=most).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())?
+    };
+    let [first, second, third] = parts[..] else {
+        return Err(Why::FinishedFormat);
+    };
+    let (year, month, day) = if first.len() == 4 {
+        (number(first, 4), number(second, 2), number(third, 2))
+    } else if third.len() == 4 {
+        (number(third, 4), number(first, 2), number(second, 2))
+    } else {
+        return Err(Why::FinishedFormat);
+    };
+    let (Some(year), Some(month), Some(day)) = (year, month, day) else {
+        return Err(Why::FinishedFormat);
+    };
+    let small = |n: u16| u8::try_from(n).map_err(|_| Why::NoSuchDate);
+    Date::new(year, small(month)?, small(day)?).map_err(|_| Why::NoSuchDate)
+}
+
 /// What has been typed about one reading.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadingForm {
-    /// The day finished, `YYYY-MM-DD`, or only the year.
+    /// The day finished, month first (`MM-DD-YYYY`), or only the year.
     pub finished: String,
     /// One to five, or nothing.
     pub rating: Option<u8>,
@@ -483,7 +627,7 @@ impl ReadingForm {
     /// A form for something finished today.
     pub fn today(today: Date) -> Self {
         Self {
-            finished: today.to_string(),
+            finished: month_day_year(today),
             rating: None,
             notes: String::new(),
         }
@@ -492,7 +636,7 @@ impl ReadingForm {
     pub fn from_details(reading: &ReadingDetails) -> Self {
         Self {
             finished: match reading.finished_on {
-                Some(day) => day.to_string(),
+                Some(day) => month_day_year(day),
                 None => reading.year_read.to_string(),
             },
             rating: reading.rating.map(Rating::get),
@@ -517,10 +661,7 @@ impl ReadingForm {
                 .ok_or(Invalid::new("date finished", Why::FinishedFormat))?;
             ReadingDetails::in_year(year)
         } else {
-            let day: Date = typed.parse().map_err(|why| match why {
-                Why::NoSuchDate => Invalid::new("date finished", Why::NoSuchDate),
-                _ => Invalid::new("date finished", Why::FinishedFormat),
-            })?;
+            let day = typed_day(typed).map_err(|why| Invalid::new("date finished", why))?;
             ReadingDetails::finished(day)
         };
         if let Some(old) = keep
@@ -721,7 +862,7 @@ mod tests {
     fn a_reading_is_a_day_or_only_a_year() {
         let day: Date = "2026-12-30".parse().unwrap();
         let mut form = ReadingForm::today(day);
-        assert_eq!(form.finished, "2026-12-30");
+        assert_eq!(form.finished, "12-30-2026");
         form.rating = Some(4);
         form.notes = " Slow start; worth it. ".into();
         let reading = form.to_details(None).unwrap();
@@ -737,19 +878,45 @@ mod tests {
         assert_eq!((reading.year_read.get(), reading.finished_on), (2015, None));
         assert_eq!((reading.rating, reading.notes), (None, None));
 
-        for wrong in ["", "last week", "2026-13-01x", "26", "2026-12"] {
+        // Month first, with hyphens or slashes and with or without the
+        // leading noughts, or year first.
+        for typed in ["12-30-2026", "12/30/2026", " 12-30-2026 ", "2026-12-30"] {
+            form.finished = typed.into();
+            assert_eq!(form.to_details(None).unwrap().finished_on, Some(day));
+        }
+        form.finished = "1/5/2026".into();
+        assert_eq!(
+            form.to_details(None).unwrap().finished_on,
+            Some("2026-01-05".parse().unwrap())
+        );
+
+        for wrong in [
+            "",
+            "last week",
+            "2026-13-01x",
+            "26",
+            "2026-12",
+            "12-30-26",
+            "12-30",
+            "12-30-2026-1",
+            "+1-05-2026",
+            "123-05-2026",
+        ] {
             form.finished = wrong.into();
             assert_eq!(
                 form.to_details(None).unwrap_err().to_string(),
-                "The date finished must be a date, YYYY-MM-DD, or a year alone.",
+                "The date finished must be a date, MM-DD-YYYY, or a year alone.",
                 "{wrong:?}"
             );
         }
-        form.finished = "2026-02-30".into();
-        assert_eq!(
-            form.to_details(None).unwrap_err().to_string(),
-            "The date finished is a date that does not exist."
-        );
+        for wrong in ["02-30-2026", "13-01-2026", "2026-02-30", "00-10-2026"] {
+            form.finished = wrong.into();
+            assert_eq!(
+                form.to_details(None).unwrap_err().to_string(),
+                "The date finished is a date that does not exist.",
+                "{wrong:?}"
+            );
+        }
         form.finished = "2026".into();
         form.rating = Some(9);
         assert!(
@@ -758,6 +925,17 @@ mod tests {
                 .to_string()
                 .starts_with("The rating must be")
         );
+    }
+
+    #[test]
+    fn every_field_of_every_kind_is_explained() {
+        for kind in WorkType::ALL {
+            for field in fields(*kind) {
+                let help = field.help(*kind);
+                assert!(help.len() > 20 && help.ends_with('.'), "{field:?} {kind:?}");
+                assert!(!help.contains("  "), "{field:?} {kind:?}: {help:?}");
+            }
+        }
     }
 
     #[test]

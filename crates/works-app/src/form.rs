@@ -146,6 +146,17 @@ fn person_row(person: &PersonEntry) -> (PersonRow, gtk::Button) {
     let family = entry("Family name, or the whole name", &person.family, 16, true);
     let given = entry("Given names", &person.given, 12, true);
     let suffix = entry("Jr.", &person.suffix, 4, false);
+    role.set_tooltip_text(Some(
+        "What this person did for the work. The citation puts each role where MLA has it.",
+    ));
+    family.set_tooltip_text(Some(
+        "The family name. For a single name, a pen name written as one, or a group, \
+         put the whole name here and leave the given names empty.",
+    ));
+    given.set_tooltip_text(Some(
+        "Given names and initials, as printed on the title page.",
+    ));
+    suffix.set_tooltip_text(Some("A suffix after the name, such as Jr. or III."));
     let remove = gtk::Button::builder()
         .icon_name("list-remove-symbolic")
         .tooltip_text("Remove This Person")
@@ -357,6 +368,10 @@ impl FormView {
             .build();
         let at = KIND_NAMES.iter().position(|(_, k)| *k == work.kind);
         kind.set_selected(at.and_then(|i| u32::try_from(i).ok()).unwrap_or(0));
+        kind.set_tooltip_text(Some(
+            "What sort of work this is. It decides which fields are shown below and how \
+             the citation is laid out.",
+        ));
         about.add(&kind);
         let format_names: Vec<&str> = FORMAT_NAMES.iter().map(|(name, _)| *name).collect();
         let format = adw::ComboRow::builder()
@@ -365,12 +380,17 @@ impl FormView {
             .build();
         let at = FORMAT_NAMES.iter().position(|(_, f)| *f == work.format);
         format.set_selected(at.and_then(|i| u32::try_from(i).ok()).unwrap_or(0));
+        format.set_tooltip_text(Some(Field::Format.help(work.kind)));
 
         // The rows are put in the group, in the order the kind of work
         // has them, once the form is whole.
         let text: Vec<(Field, adw::EntryRow)> = TEXT_FIELDS
             .iter()
-            .map(|field| (*field, entry_row(field.label(work.kind), work.get(*field))))
+            .map(|field| {
+                let row = entry_row(field.label(work.kind), work.get(*field));
+                row.set_tooltip_text(Some(field.help(work.kind)));
+                (*field, row)
+            })
             .collect();
         if let Purpose::FromPhotos { draft, .. } = purpose {
             for (field, row) in &text {
@@ -448,15 +468,24 @@ impl FormView {
             .title("This Reading")
             .build();
         let finished = entry_row(
-            "Finished (a date, YYYY-MM-DD, or only the year)",
+            "Finished (a date, MM-DD-YYYY, or only the year)",
             &reading.finished,
         );
+        finished.set_tooltip_text(Some(
+            "The day you finished it, month first, as in 12-31-2026. Slashes work too. \
+             Type the year alone when the day is not known. The entry is listed under \
+             this year.",
+        ));
         read.add(&finished);
         let rating = adw::ComboRow::builder()
             .title("Rating")
             .model(&gtk::StringList::new(RATING_NAMES))
             .build();
         rating.set_selected(u32::from(reading.rating.unwrap_or(0).min(5)));
+        rating.set_tooltip_text(Some(
+            "What you made of it, out of five. It is yours alone and is never printed \
+             in a citation.",
+        ));
         read.add(&rating);
         column.append(&read);
         let (reading_notes_box, reading_notes) = notes_box("Notes on this reading", &reading.notes);
@@ -598,12 +627,14 @@ fn show_fields(
             about.add(format);
         } else if let Some((_, row)) = rows.iter().find(|(f, _)| f == field) {
             row.set_title(field.label(kind));
+            row.set_tooltip_text(Some(field.help(kind)));
             about.add(row);
         }
     }
     for (field, row) in rows {
         if !shown.contains(field) && !row.text().is_empty() {
             row.set_title(field.label(kind));
+            row.set_tooltip_text(Some(field.help(kind)));
             about.add(row);
         }
     }

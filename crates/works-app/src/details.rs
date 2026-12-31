@@ -3,6 +3,7 @@
 //! from the old document its wording there.
 
 use adw::prelude::*;
+use works_core::library::form::month_day_year;
 use works_core::mla::{Style, cite};
 use works_core::{Entry, PersonName, Reading, Role};
 
@@ -74,7 +75,7 @@ pub fn role_word(role: Role) -> &'static str {
 /// When a reading was finished, as exactly as is known.
 pub fn finished(reading: &Reading) -> String {
     match reading.details.finished_on {
-        Some(day) => day.to_string(),
+        Some(day) => month_day_year(day),
         None => reading.details.year_read.to_string(),
     }
 }
