@@ -1,8 +1,20 @@
-//! The window.
+//! The window: the list on one side, the selected entry on the other.
+
+use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use adw::prelude::*;
+use gtk::{gdk, glib};
 use relm4::{ComponentParts, ComponentSender, SimpleComponent};
+use works_core::library::view::{self, Grouping, Options, Order};
+use works_core::mla::{Citation, Style, cite, clipboard_html, clipboard_text};
+use works_core::paths::DataDir;
+use works_core::{Database, Entry, ReadingId, Timestamp, Year};
 use works_sandbox::Enforced;
+
+use crate::citation::CitationText;
+use crate::details;
+use crate::list::{List, Row};
 
 /// Which of the limits the app puts on itself at startup the kernel
 /// enforces. The Flatpak sandbox holds either way; these are a second
@@ -43,7 +55,8 @@ impl Protections {
 
 /// Whether the app found what it needs to begin.
 pub enum Start {
-    Ready,
+    /// The data folder is there and the app's alone.
+    Ready(DataDir),
     /// The data folder could not be made or protected; the text says why
     /// and what to try.
     NoDataFolder(String),
@@ -64,11 +77,360 @@ pub struct Init {
     pub start: Start,
 }
 
-pub struct App;
+/// Something the owner did, or that follows from it.
+#[derive(Debug)]
+pub enum Msg {
+    Search(String),
+    GroupBy(Grouping),
+    OrderBy(Order),
+    /// Show one year only, or every year.
+    OnlyYear(Option<Year>),
+    OnlyReview(bool),
+    Selected(Option<ReadingId>),
+    /// The entry's page was left, on a narrow window.
+    Closed,
+    CopySelected,
+    CopyShown,
+    DeleteSelected,
+    Restore(ReadingId),
+    ShowTrash,
+    EmptyTrash,
+    About,
+    /// Development only: choose by place in a menu or in the list.
+    #[cfg(feature = "preview")]
+    PreviewGroup(usize),
+    #[cfg(feature = "preview")]
+    PreviewOrder(usize),
+    #[cfg(feature = "preview")]
+    PreviewSelect(usize),
+}
+
+/// What each choice of grouping and order is called in the menus, in
+/// the order offered.
+const GROUPINGS: &[(&str, Grouping)] = &[
+    ("Year read", Grouping::Year),
+    ("Kind of work", Grouping::Kind),
+    ("Category", Grouping::Category),
+    ("No headings", Grouping::None),
+];
+const ORDERS: &[(&str, Order)] = &[
+    ("As read", Order::AsRead),
+    ("Author", Order::Author),
+    ("Title", Order::Title),
+    ("Date published", Order::Published),
+    ("Date added", Order::Added),
+];
+
+pub struct App {
+    db: Option<Database>,
+    /// Every entry on the list, in the database's order.
+    entries: Vec<Entry>,
+    /// For an entry imported from the old document, its wording there.
+    originals: BTreeMap<ReadingId, String>,
+    options: Options,
+    selected: Option<ReadingId>,
+    window: adw::ApplicationWindow,
+    list: List,
+    split: adw::NavigationSplitView,
+    /// Holds the selected entry's page.
+    entry_page: adw::Bin,
+    entry_buttons: gtk::Box,
+    /// "list", or one of the pages that stand in for it.
+    stack: gtk::Stack,
+    nothing_found: adw::StatusPage,
+    title: adw::WindowTitle,
+    years: gtk::DropDown,
+    toasts: adw::ToastOverlay,
+    /// The trash's window while it is open, and the rows in it.
+    trash: Option<(adw::Dialog, gtk::ListBox)>,
+}
+
+fn now() -> Timestamp {
+    Timestamp::from_system(SystemTime::now())
+}
+
+/// A page that stands where the list would: a picture, a few words,
+/// and a sentence. The sentence may hold a path or a system message,
+/// so it is shown as it is, never read as markup.
+fn status(icon: &str, title: &str, description: &str) -> adw::StatusPage {
+    adw::StatusPage::builder()
+        .icon_name(icon)
+        .title(title)
+        .description(glib::markup_escape_text(description))
+        .vexpand(true)
+        .build()
+}
+
+/// A passing message whose text is shown as it is. Markup is switched
+/// off first and the text given after: given together, the text could
+/// be read as markup before the switch took hold.
+fn plain_toast(text: &str) -> adw::Toast {
+    let toast = adw::Toast::builder().use_markup(false).build();
+    toast.set_title(text);
+    toast
+}
+
+/// A labelled choice for the view menu.
+fn choice(label: &str, names: &[&str]) -> (gtk::Box, gtk::DropDown) {
+    let drop = gtk::DropDown::from_strings(names);
+    drop.set_hexpand(true);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.append(
+        &gtk::Label::builder()
+            .label(label)
+            .xalign(0.0)
+            .width_chars(9)
+            .build(),
+    );
+    row.append(&drop);
+    (row, drop)
+}
+
+impl App {
+    fn say(&self, text: &str) {
+        self.toasts.add_toast(plain_toast(text));
+    }
+
+    fn problem(&self, problem: &works_core::Error) {
+        self.say(&explain(problem));
+    }
+
+    /// Reads the list again from the database.
+    fn load(&mut self) {
+        let Some(db) = &self.db else { return };
+        match db.entries() {
+            Ok(entries) => self.entries = entries,
+            Err(problem) => self.problem(&problem),
+        }
+    }
+
+    /// The entries shown, in the order shown.
+    fn shown(&self) -> Vec<&Entry> {
+        view::view(&self.entries, &self.options)
+            .into_iter()
+            .flat_map(|section| section.rows)
+            .filter_map(|row| self.entries.get(row))
+            .collect()
+    }
+
+    fn entry(&self, reading: ReadingId) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.reading.id == reading)
+    }
+
+    /// Puts the list on screen as the options say, and sets everything
+    /// that depends on it: the count in the title, the years on offer.
+    fn refresh(&mut self) {
+        let sections = view::view(&self.entries, &self.options);
+        let mut rows = Vec::new();
+        let mut count = 0;
+        for section in &sections {
+            if let Some(heading) = &section.heading {
+                rows.push(Row::Heading(format!("{heading} ({})", section.rows.len())));
+            }
+            for entry in section.rows.iter().filter_map(|row| self.entries.get(*row)) {
+                count += 1;
+                rows.push(Row::Entry {
+                    reading: entry.reading.id,
+                    citation: cite(&entry.work.details, Style::Mla7),
+                    review: entry.work.details.needs_review,
+                });
+            }
+        }
+        // A reading shown twice, under two categories, is counted once.
+        if self.options.grouping == Grouping::Category {
+            count = self.shown().len().min(count);
+        }
+        let total = self.entries.len();
+        self.title.set_subtitle(&match (total, count) {
+            (0, _) => String::new(),
+            (1, 1) => "1 entry".to_owned(),
+            (_, shown) if shown == total => format!("{total} entries"),
+            (_, shown) => format!("{shown} of {total} entries"),
+        });
+        if self.stack.visible_child_name().as_deref() != Some("problem") {
+            self.stack.set_visible_child_name(if total == 0 {
+                "empty"
+            } else if rows.is_empty() {
+                "nothing"
+            } else {
+                "list"
+            });
+        }
+        // The selection is kept if the entry is still shown; the list
+        // reports it gone otherwise.
+        self.list.show(rows, self.selected);
+        self.show_entry();
+    }
+
+    /// Fills the year menu from the list. Keeps the year chosen if it
+    /// still has entries.
+    fn fill_years(&mut self) {
+        let years = view::years(&self.entries);
+        let mut names = vec!["All years".to_owned()];
+        names.extend(
+            years
+                .iter()
+                .map(|(year, count)| format!("{year} ({count})")),
+        );
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let chosen = self
+            .options
+            .year
+            .and_then(|year| years.iter().position(|(y, _)| *y == year))
+            .and_then(|index| u32::try_from(index + 1).ok());
+        if chosen.is_none() {
+            self.options.year = None;
+        }
+        self.years.set_model(Some(&gtk::StringList::new(&names)));
+        self.years.set_selected(chosen.unwrap_or(0));
+    }
+
+    /// Shows the selected entry's page, or the page that asks for a
+    /// selection.
+    fn show_entry(&mut self) {
+        let page = self.selected.and_then(|id| self.entry(id)).map(|entry| {
+            let readings: Vec<&works_core::Reading> = self
+                .entries
+                .iter()
+                .filter(|e| e.work.id == entry.work.id)
+                .map(|e| &e.reading)
+                .collect();
+            let original = self.originals.get(&entry.reading.id).map(String::as_str);
+            details::page(entry, &readings, original)
+        });
+        self.entry_buttons.set_sensitive(page.is_some());
+        match page {
+            Some(page) => self.entry_page.set_child(Some(&page)),
+            None => {
+                self.selected = None;
+                let ask = status(
+                    "edit-find-symbolic",
+                    "No Entry Selected",
+                    "Choose an entry from the list to see everything recorded about it.",
+                );
+                self.entry_page.set_child(Some(&ask));
+                self.split.set_show_content(false);
+            }
+        }
+    }
+
+    /// Puts citations on the clipboard, as text and as HTML with their
+    /// italics, so that they paste well anywhere.
+    fn copy(&self, citations: &[Citation]) {
+        if citations.is_empty() {
+            self.say("There is nothing to copy.");
+            return;
+        }
+        let html = glib::Bytes::from_owned(clipboard_html(citations).into_bytes());
+        let text = glib::Bytes::from_owned(clipboard_text(citations).into_bytes());
+        let content = gdk::ContentProvider::new_union(&[
+            gdk::ContentProvider::for_bytes("text/html", &html),
+            gdk::ContentProvider::for_bytes("text/plain;charset=utf-8", &text),
+            gdk::ContentProvider::for_value(&clipboard_text(citations).to_value()),
+        ]);
+        match self.window.clipboard().set_content(Some(&content)) {
+            Ok(()) if citations.len() == 1 => self.say("Copied the citation."),
+            Ok(()) => self.say(&format!("Copied {} citations.", citations.len())),
+            Err(_) => self.say("The citations could not be copied."),
+        }
+    }
+
+    /// Fills the trash's window with what is in the trash.
+    fn fill_trash(&self, sender: &ComponentSender<Self>) {
+        let (Some(db), Some((_, rows))) = (&self.db, &self.trash) else {
+            return;
+        };
+        rows.remove_all();
+        let trashed = match db.trash() {
+            Ok(trashed) => trashed,
+            Err(problem) => return self.problem(&problem),
+        };
+        for entry in &trashed {
+            let text = CitationText::new();
+            text.set(&cite(&entry.work.details, Style::Mla7));
+            let restore = gtk::Button::builder()
+                .label("Restore")
+                .valign(gtk::Align::Center)
+                .build();
+            let (id, sender) = (entry.reading.id, sender.clone());
+            restore.connect_clicked(move |_| sender.input(Msg::Restore(id)));
+            let row = gtk::Box::builder()
+                .orientation(gtk::Orientation::Horizontal)
+                .spacing(12)
+                .margin_top(8)
+                .margin_bottom(8)
+                .margin_start(12)
+                .margin_end(12)
+                .build();
+            row.append(&text);
+            row.append(&restore);
+            rows.append(&row);
+        }
+        rows.set_placeholder(Some(
+            &gtk::Label::builder()
+                .label("The trash is empty.")
+                .margin_top(24)
+                .margin_bottom(24)
+                .css_classes(["dim-label"])
+                .build(),
+        ));
+    }
+
+    fn open_trash(&mut self, sender: &ComponentSender<Self>) {
+        let rows = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .valign(gtk::Align::Start)
+            .build();
+        let empty = gtk::Button::builder()
+            .label("Empty Trash…")
+            .css_classes(["destructive-action"])
+            .build();
+        let ask = sender.clone();
+        let parent = self.window.clone();
+        empty.connect_clicked(move |_| {
+            let sure = adw::AlertDialog::builder()
+                .heading("Empty the Trash?")
+                .body("Everything in it will be deleted for good. This cannot be undone.")
+                .build();
+            sure.add_response("cancel", "Cancel");
+            sure.add_response("empty", "Delete for Good");
+            sure.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
+            sure.set_default_response(Some("cancel"));
+            sure.set_close_response("cancel");
+            let ask = ask.clone();
+            sure.connect_response(Some("empty"), move |_, _| ask.input(Msg::EmptyTrash));
+            sure.present(Some(&parent));
+        });
+        let header = adw::HeaderBar::new();
+        header.pack_start(&empty);
+        let page = adw::ToolbarView::new();
+        page.add_top_bar(&header);
+        page.set_content(Some(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&rows)
+                .build(),
+        ));
+        let dialog = adw::Dialog::builder()
+            .title("Trash")
+            .content_width(620)
+            .content_height(520)
+            .child(&page)
+            .build();
+        self.trash = Some((dialog.clone(), rows));
+        self.fill_trash(sender);
+        dialog.present(Some(&self.window));
+    }
+}
 
 impl SimpleComponent for App {
     type Init = Init;
-    type Input = ();
+    type Input = Msg;
     type Output = ();
     type Root = adw::ApplicationWindow;
     type Widgets = ();
@@ -76,16 +438,20 @@ impl SimpleComponent for App {
     fn init_root() -> Self::Root {
         adw::ApplicationWindow::builder()
             .title("works-read")
-            .default_width(820)
-            .default_height(700)
+            .default_width(1080)
+            .default_height(760)
+            .width_request(360)
+            .height_request(360)
             .build()
     }
 
     fn init(
         init: Self::Init,
         window: Self::Root,
-        _sender: ComponentSender<Self>,
+        sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
+        relm4::set_global_css(include_str!("style.css"));
+
         let notice = adw::Banner::builder()
             .button_label("_Dismiss")
             .use_markup(false)
@@ -96,33 +462,411 @@ impl SimpleComponent for App {
         }
         notice.connect_button_clicked(|banner| banner.set_revealed(false));
 
-        // Text that came from the system, such as a folder's path, is
-        // shown as it is, never read as markup.
-        let page = match init.start {
-            Start::Ready => adw::StatusPage::builder()
-                .icon_name("accessories-dictionary-symbolic")
-                .title("No Entries Yet")
-                .description("Everything you finish reading will be listed here.")
+        // The list, and the pages that stand in for it.
+        let select = sender.clone();
+        let list = List::new(move |reading| select.input(Msg::Selected(reading)));
+        let stack = gtk::Stack::new();
+        stack.add_named(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&list.view)
+                .vexpand(true)
                 .build(),
-            Start::NoDataFolder(why) => adw::StatusPage::builder()
-                .icon_name("dialog-error-symbolic")
-                .title("The Reading List Cannot Be Opened")
-                .description(gtk::glib::markup_escape_text(&why))
-                .build(),
+            Some("list"),
+        );
+        stack.add_named(
+            &status(
+                "accessories-dictionary-symbolic",
+                "No Entries Yet",
+                "Everything you finish reading will be listed here.",
+            ),
+            Some("empty"),
+        );
+        let nothing_found = status(
+            "edit-find-symbolic",
+            "Nothing Found",
+            "No entry matches what you searched for.",
+        );
+        stack.add_named(&nothing_found, Some("nothing"));
+
+        // Open the reading list. A failure is said in words where the
+        // list would be.
+        let mut db = None;
+        let mut originals = BTreeMap::new();
+        let opened = match init.start {
+            Start::Ready(dir) => Database::open(&dir, now())
+                .and_then(|opened| {
+                    // The day's copy, before anything is changed today.
+                    opened.rolling_backup(&dir, now())?;
+                    for kept in opened.legacy_entries()? {
+                        if let Some(reading) = kept.details.reading {
+                            originals
+                                .insert(reading, kept.details.original_text.as_str().to_owned());
+                        }
+                    }
+                    Ok(opened)
+                })
+                .map_err(|problem| explain(&problem)),
+            Start::NoDataFolder(why) => Err(why),
         };
-        page.set_vexpand(true);
+        match opened {
+            Ok(opened) => db = Some(opened),
+            Err(why) => {
+                let page = status(
+                    "dialog-error-symbolic",
+                    "The Reading List Cannot Be Opened",
+                    &why,
+                );
+                stack.add_named(&page, Some("problem"));
+                stack.set_visible_child_name("problem");
+            }
+        }
 
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        content.append(&notice);
-        content.append(&page);
-        let view = adw::ToolbarView::new();
-        view.add_top_bar(&adw::HeaderBar::new());
-        view.set_content(Some(&content));
-        window.set_content(Some(&view));
+        // The view menu: headings, order, year, and what needs review.
+        let grouping_names: Vec<&str> = GROUPINGS.iter().map(|(name, _)| *name).collect();
+        let order_names: Vec<&str> = ORDERS.iter().map(|(name, _)| *name).collect();
+        let (group_row, group) = choice("Headings", &grouping_names);
+        let (order_row, order) = choice("Order", &order_names);
+        let (year_row, years) = choice("Year", &["All years"]);
+        let review = gtk::CheckButton::with_label("Only what needs review");
+        let view_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(10)
+            .margin_top(10)
+            .margin_bottom(10)
+            .margin_start(10)
+            .margin_end(10)
+            .build();
+        for row in [&group_row, &order_row, &year_row] {
+            view_box.append(row);
+        }
+        view_box.append(&review);
+        let s = sender.clone();
+        group.connect_selected_notify(move |drop| {
+            if let Some((_, grouping)) = GROUPINGS.get(drop.selected() as usize) {
+                s.input(Msg::GroupBy(*grouping));
+            }
+        });
+        let s = sender.clone();
+        order.connect_selected_notify(move |drop| {
+            if let Some((_, order)) = ORDERS.get(drop.selected() as usize) {
+                s.input(Msg::OrderBy(*order));
+            }
+        });
+        let s = sender.clone();
+        years.connect_selected_notify(move |drop| {
+            // "2020 (12)": the year is the first word. "All years" is
+            // no year.
+            let year = drop
+                .selected_item()
+                .and_downcast::<gtk::StringObject>()
+                .and_then(|item| item.string().split(' ').next().and_then(|y| y.parse().ok()))
+                .and_then(|year| Year::new(year).ok());
+            s.input(Msg::OnlyYear(year));
+        });
+        let s = sender.clone();
+        review.connect_toggled(move |check| s.input(Msg::OnlyReview(check.is_active())));
+        let view_menu = gtk::MenuButton::builder()
+            .icon_name("view-sort-descending-symbolic")
+            .tooltip_text("Headings, Order, and Year")
+            .popover(&gtk::Popover::builder().child(&view_box).build())
+            .build();
 
-        ComponentParts {
-            model: App,
-            widgets: (),
+        // The main menu.
+        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let main_popover = gtk::Popover::builder().child(&menu_box).build();
+        for (label, message) in [
+            (
+                "Copy the Citations Shown",
+                (|| Msg::CopyShown) as fn() -> Msg,
+            ),
+            ("Trash", || Msg::ShowTrash),
+            ("About works-read", || Msg::About),
+        ] {
+            let button = gtk::Button::builder()
+                .label(label)
+                .css_classes(["flat"])
+                .build();
+            if let Some(child) = button.child().and_downcast::<gtk::Label>() {
+                child.set_xalign(0.0);
+            }
+            let (s, popover) = (sender.clone(), main_popover.clone());
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                s.input(message());
+            });
+            menu_box.append(&button);
+        }
+        let main_menu = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .tooltip_text("Main Menu")
+            .popover(&main_popover)
+            .build();
+
+        // Search.
+        let search_entry = gtk::SearchEntry::builder()
+            .placeholder_text("Search titles, names, publishers, notes")
+            .hexpand(true)
+            .build();
+        let s = sender.clone();
+        search_entry.connect_search_changed(move |entry| s.input(Msg::Search(entry.text().into())));
+        let search_bar = gtk::SearchBar::builder()
+            .child(
+                &adw::Clamp::builder()
+                    .maximum_size(520)
+                    .child(&search_entry)
+                    .build(),
+            )
+            .build();
+        search_bar.connect_entry(&search_entry);
+        search_bar.set_key_capture_widget(Some(&window));
+        let search_button = gtk::ToggleButton::builder()
+            .icon_name("edit-find-symbolic")
+            .tooltip_text("Search")
+            .build();
+        search_button
+            .bind_property("active", &search_bar, "search-mode-enabled")
+            .bidirectional()
+            .build();
+
+        // The list's side of the window.
+        let title = adw::WindowTitle::new("works-read", "");
+        let list_header = adw::HeaderBar::builder().title_widget(&title).build();
+        list_header.pack_start(&search_button);
+        list_header.pack_end(&main_menu);
+        list_header.pack_end(&view_menu);
+        let list_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        list_content.append(&notice);
+        list_content.append(&stack);
+        let list_side = adw::ToolbarView::new();
+        list_side.add_top_bar(&list_header);
+        list_side.add_top_bar(&search_bar);
+        list_side.set_content(Some(&list_content));
+
+        // The entry's side.
+        let copy = gtk::Button::builder()
+            .icon_name("edit-copy-symbolic")
+            .tooltip_text("Copy the Citation")
+            .build();
+        let s = sender.clone();
+        copy.connect_clicked(move |_| s.input(Msg::CopySelected));
+        let delete = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .tooltip_text("Delete This Entry")
+            .build();
+        let s = sender.clone();
+        delete.connect_clicked(move |_| s.input(Msg::DeleteSelected));
+        let entry_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        entry_buttons.append(&copy);
+        entry_buttons.append(&delete);
+        let entry_header = adw::HeaderBar::builder().show_title(false).build();
+        entry_header.pack_end(&entry_buttons);
+        let entry_page = adw::Bin::new();
+        let entry_side = adw::ToolbarView::new();
+        entry_side.add_top_bar(&entry_header);
+        entry_side.set_content(Some(&entry_page));
+
+        let split = adw::NavigationSplitView::builder()
+            .sidebar(
+                &adw::NavigationPage::builder()
+                    .title("works-read")
+                    .child(&list_side)
+                    .build(),
+            )
+            .content(
+                &adw::NavigationPage::builder()
+                    .title("Entry")
+                    .child(&entry_side)
+                    .build(),
+            )
+            .min_sidebar_width(380.0)
+            .max_sidebar_width(900.0)
+            .sidebar_width_fraction(0.56)
+            .build();
+        let s = sender.clone();
+        split.connect_show_content_notify(move |split| {
+            if split.is_collapsed() && !split.shows_content() {
+                s.input(Msg::Closed);
+            }
+        });
+        // On a narrow window the entry takes the list's place.
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            760.0,
+            adw::LengthUnit::Sp,
+        ));
+        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(narrow);
+
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&split));
+        window.set_content(Some(&toasts));
+
+        let mut model = App {
+            db,
+            entries: Vec::new(),
+            originals,
+            options: Options::default(),
+            selected: None,
+            window: window.clone(),
+            list,
+            split,
+            entry_page,
+            entry_buttons,
+            stack,
+            nothing_found,
+            title,
+            years,
+            toasts,
+            trash: None,
+        };
+        model.load();
+        model.fill_years();
+        model.refresh();
+
+        #[cfg(feature = "preview")]
+        crate::preview::after_start(&window, &sender);
+
+        ComponentParts { model, widgets: () }
+    }
+
+    fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>) {
+        #[cfg(feature = "preview")]
+        eprintln!("preview: {message:?}");
+        match message {
+            Msg::Search(text) => {
+                if self.options.search != text {
+                    self.options.search = text;
+                    self.refresh();
+                }
+            }
+            Msg::GroupBy(grouping) => {
+                if self.options.grouping != grouping {
+                    self.options.grouping = grouping;
+                    self.refresh();
+                }
+            }
+            Msg::OrderBy(order) => {
+                if self.options.order != order {
+                    self.options.order = order;
+                    self.refresh();
+                }
+            }
+            Msg::OnlyYear(year) => {
+                if self.options.year != year {
+                    self.options.year = year;
+                    self.refresh();
+                }
+            }
+            Msg::OnlyReview(only) => {
+                if self.options.review_only != only {
+                    self.options.review_only = only;
+                    self.nothing_found.set_description(Some(if only {
+                        "No entry shown needs review."
+                    } else {
+                        "No entry matches what you searched for."
+                    }));
+                    self.refresh();
+                }
+            }
+            Msg::Selected(reading) => {
+                if self.selected != reading {
+                    self.selected = reading;
+                    self.show_entry();
+                }
+                if reading.is_some() {
+                    self.split.set_show_content(true);
+                }
+            }
+            Msg::Closed => {
+                self.selected = None;
+                self.list.unselect();
+            }
+            Msg::CopySelected => {
+                let citation = self
+                    .selected
+                    .and_then(|id| self.entry(id))
+                    .map(|entry| cite(&entry.work.details, Style::Mla7));
+                self.copy(citation.as_slice());
+            }
+            Msg::CopyShown => {
+                let citations: Vec<Citation> = self
+                    .shown()
+                    .iter()
+                    .map(|entry| cite(&entry.work.details, Style::Mla7))
+                    .collect();
+                self.copy(&citations);
+            }
+            Msg::DeleteSelected => {
+                let (Some(db), Some(reading)) = (&self.db, self.selected) else {
+                    return;
+                };
+                if let Err(problem) = db.trash_reading(reading, now()) {
+                    return self.problem(&problem);
+                }
+                self.selected = None;
+                self.load();
+                self.fill_years();
+                self.refresh();
+                let toast = plain_toast("Moved to the trash.");
+                toast.set_button_label(Some("Undo"));
+                toast.set_timeout(8);
+                toast.connect_button_clicked(move |_| sender.input(Msg::Restore(reading)));
+                self.toasts.add_toast(toast);
+            }
+            Msg::Restore(reading) => {
+                let Some(db) = &self.db else { return };
+                if let Err(problem) = db.restore_reading(reading) {
+                    return self.problem(&problem);
+                }
+                self.load();
+                self.fill_years();
+                self.selected = Some(reading);
+                self.refresh();
+                self.fill_trash(&sender);
+            }
+            Msg::ShowTrash => self.open_trash(&sender),
+            Msg::EmptyTrash => {
+                let Some(db) = &self.db else { return };
+                match db.empty_trash() {
+                    Ok(0) => self.say("The trash was already empty."),
+                    Ok(1) => self.say("Deleted 1 entry for good."),
+                    Ok(gone) => self.say(&format!("Deleted {gone} entries for good.")),
+                    Err(problem) => self.problem(&problem),
+                }
+                self.fill_trash(&sender);
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewGroup(index) => {
+                if let Some((_, grouping)) = GROUPINGS.get(index) {
+                    self.options.grouping = *grouping;
+                    self.refresh();
+                }
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewOrder(index) => {
+                if let Some((_, order)) = ORDERS.get(index) {
+                    self.options.order = *order;
+                    self.refresh();
+                }
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewSelect(index) => {
+                self.selected = self.shown().get(index).map(|entry| entry.reading.id);
+                self.refresh();
+                self.split.set_show_content(self.selected.is_some());
+            }
+            Msg::About => {
+                let about = adw::AboutDialog::builder()
+                    .application_name("works-read")
+                    .application_icon(crate::APP_ID)
+                    .version(works_core::VERSION)
+                    .comments("A lifetime reading list, kept as MLA citations.")
+                    .website("https://github.com/gdfekaris/works-read")
+                    .license_type(gtk::License::MitX11)
+                    .build();
+                about.present(Some(&self.window));
+            }
         }
     }
 }
@@ -167,5 +911,13 @@ mod tests {
             "{text}"
         );
         std::fs::remove_file(dir).unwrap();
+    }
+
+    #[test]
+    fn every_grouping_and_order_is_offered_once() {
+        assert_eq!(GROUPINGS.len(), 4);
+        assert_eq!(ORDERS.len(), 5);
+        assert_eq!(GROUPINGS[0].1, Grouping::default());
+        assert_eq!(ORDERS[0].1, Order::default());
     }
 }

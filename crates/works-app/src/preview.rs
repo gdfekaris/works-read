@@ -1,0 +1,95 @@
+//! For looking at the window during development, without the owner's
+//! real list: the app is pointed at a made-up one, does a few things
+//! it is told to, saves a picture of its window, and quits.
+//!
+//! Compiled only with the `preview` feature, which no released build
+//! has. Everything is told through the environment:
+//!
+//! - `WORKS_READ_PREVIEW_DATA`: the folder of the made-up list.
+//! - `WORKS_READ_PREVIEW_DO`: what to do first, separated by commas:
+//!   `search:words`, `select:N` (the Nth entry shown, from 0),
+//!   `group:N`, `order:N`, `review`, `trash`, `delete`, `size:WxH`.
+//! - `WORKS_READ_PREVIEW_PNG`: where to save the picture. It must be
+//!   inside the data folder, the only place the app may write.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::glib;
+use relm4::ComponentSender;
+
+use crate::app::{App, Msg};
+
+pub fn data_folder() -> Option<PathBuf> {
+    std::env::var_os("WORKS_READ_PREVIEW_DATA").map(PathBuf::from)
+}
+
+/// Saves a picture of a widget as it is drawn.
+fn save(widget: &impl IsA<gtk::Widget>, renderer: &gtk::gsk::Renderer, path: &std::path::Path) {
+    let widget = widget.as_ref();
+    let paintable = gtk::WidgetPaintable::new(Some(widget));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(
+        &snapshot,
+        f64::from(widget.width()),
+        f64::from(widget.height()),
+    );
+    let Some(node) = snapshot.to_node() else {
+        eprintln!("preview: nothing was drawn for {}", path.display());
+        return;
+    };
+    if let Err(problem) = renderer.render_texture(&node, None).save_to_png(path) {
+        eprintln!("preview: {problem}");
+    }
+}
+
+/// Carries out the steps asked for, then saves the picture and quits.
+pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App>) {
+    let steps = std::env::var("WORKS_READ_PREVIEW_DO").unwrap_or_default();
+    let picture = std::env::var_os("WORKS_READ_PREVIEW_PNG").map(PathBuf::from);
+    let mut wait = 600;
+    for step in steps.split(',').filter(|step| !step.is_empty()) {
+        let (what, value) = step.split_once(':').unwrap_or((step, ""));
+        if what == "size" {
+            if let Some((w, h)) = value.split_once('x')
+                && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
+            {
+                window.set_default_size(w, h);
+            }
+            continue;
+        }
+        let message = match what {
+            "search" => Some(Msg::Search(value.to_owned())),
+            "review" => Some(Msg::OnlyReview(true)),
+            "trash" => Some(Msg::ShowTrash),
+            "delete" => Some(Msg::DeleteSelected),
+            "copy" => Some(Msg::CopyShown),
+            "group" => value.parse().ok().map(Msg::PreviewGroup),
+            "order" => value.parse().ok().map(Msg::PreviewOrder),
+            "select" => value.parse().ok().map(Msg::PreviewSelect),
+            _ => None,
+        };
+        if let Some(message) = message {
+            let sender = sender.clone();
+            glib::timeout_add_local_once(Duration::from_millis(wait), move || {
+                sender.input(message);
+            });
+            wait += 400;
+        }
+    }
+    let Some(picture) = picture else { return };
+    let window = window.clone();
+    glib::timeout_add_local_once(Duration::from_millis(wait + 900), move || {
+        let Some(renderer) = window.renderer() else {
+            eprintln!("preview: the window has nothing to draw with");
+            return window.close();
+        };
+        // A dialog covers the window, and is what there is to see.
+        match window.visible_dialog() {
+            Some(dialog) => save(&dialog, &renderer, &picture),
+            None => save(&window, &renderer, &picture),
+        }
+        window.close();
+    });
+}

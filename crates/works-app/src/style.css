@@ -1,0 +1,18 @@
+listview.entries {
+  background: none;
+}
+
+listview.entries > row {
+  padding: 6px 12px;
+  border-radius: 8px;
+  margin: 0 6px;
+}
+
+.list-heading {
+  margin-top: 14px;
+  margin-bottom: 2px;
+}
+
+.details-citation {
+  font-size: 1.05em;
+}

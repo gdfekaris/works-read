@@ -3,6 +3,11 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod citation;
+mod details;
+mod list;
+#[cfg(feature = "preview")]
+mod preview;
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -11,7 +16,7 @@ use works_core::log::{Level, Limits, Log};
 use works_core::paths::DataDir;
 use works_sandbox::Enforced;
 
-const APP_ID: &str = "io.github.gdfekaris.WorksRead";
+pub const APP_ID: &str = "io.github.gdfekaris.WorksRead";
 /// The reading list's folder inside the app's data folder.
 const FOLDER: &str = "works-read";
 
@@ -40,15 +45,22 @@ fn restrict_self() -> (app::Protections, app::Start) {
     for dir in [&cache, &config] {
         let _ = std::fs::create_dir_all(dir);
     }
-    let data_dir = DataDir::open(&data_home.join(FOLDER));
+    #[cfg(not(feature = "preview"))]
+    let folder = data_home.join(FOLDER);
+    // A build for looking at the window during development may be
+    // pointed at a made-up list. No released build has this.
+    #[cfg(feature = "preview")]
+    let folder = preview::data_folder().unwrap_or_else(|| data_home.join(FOLDER));
+    let data_dir = DataDir::open(&folder);
 
     // Files picked through the file chooser are reached through the
     // document portal's folder; the graphics driver's devices live under
     // /dev.
     let portal = glib::user_runtime_dir().join("doc");
     let devices = Path::new("/dev");
-    let files = match works_sandbox::limit_access(&[&data_home, &cache, &config, &portal, devices])
-    {
+    let mut writable = vec![data_home.as_path(), &cache, &config, &portal, devices];
+    writable.push(&folder);
+    let files = match works_sandbox::limit_access(&writable) {
         Ok(level) => level,
         Err(why) => {
             eprintln!("works-read: could not limit access: {why}");
@@ -67,7 +79,7 @@ fn restrict_self() -> (app::Protections, app::Start) {
     let start = match data_dir {
         Ok(dir) => {
             note_start(&dir, &protections);
-            app::Start::Ready
+            app::Start::Ready(dir)
         }
         Err(problem) => {
             eprintln!("works-read: {problem}");

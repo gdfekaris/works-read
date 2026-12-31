@@ -20,3 +20,9 @@ works-sandbox = { path = "../works-sandbox", version = "0.1.0" }
 adw = { package = "libadwaita", version = "0.9" }
 gtk = { package = "gtk4", version = "0.11", features = ["gnome_49"] }
 relm4 = { version = "0.11", default-features = false, features = ["macros", "libadwaita", "gnome_49"] }
+
+[features]
+# For looking at the window during development: the app can be pointed
+# at a made-up list and told to save a picture of itself and quit. Off
+# in every released build.
+preview = []
