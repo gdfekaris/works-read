@@ -640,19 +640,112 @@ impl Database {
     }
 
     /// Corrects a person's name on every work that credits them.
-    pub fn rename_person(&self, id: PersonId, name: &PersonName) -> Result<(), Error> {
+    ///
+    /// If someone else on the list already has exactly the new name,
+    /// the two are one person entered twice, and become one: every
+    /// credit of the renamed person passes to the other. Says whether
+    /// that happened.
+    pub fn rename_person(&self, id: PersonId, name: &PersonName) -> Result<bool, Error> {
+        let tx = self.conn.unchecked_transaction()?;
         let [family, given, suffix, literal] = name_columns(name);
-        let changed = self.conn.execute(
-            "UPDATE person SET family_name = ?1, given_names = ?2, suffix = ?3,
-                               literal_name = ?4, sort_key = ?5
-             WHERE id = ?6",
-            params![family, given, suffix, literal, name.sort_key(), id.0],
+        let same: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM person
+                 WHERE family_name IS ?1 AND given_names IS ?2 AND suffix IS ?3
+                   AND literal_name IS ?4 AND id <> ?5
+                 ORDER BY id LIMIT 1",
+                params![family, given, suffix, literal, id.0],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let exists: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM person WHERE id = ?1",
+            [id.0],
+            |row| row.get(0),
         )?;
-        if changed == 0 {
-            Err(Error::NotFound("person"))
-        } else {
-            Ok(())
+        if !exists {
+            return Err(Error::NotFound("person"));
         }
+        if let Some(other) = same {
+            // A work that credits both in one role would credit the
+            // one person twice; the renamed person's credit goes.
+            tx.execute(
+                "DELETE FROM work_contributor
+                 WHERE person_id = ?1 AND EXISTS (
+                     SELECT 1 FROM work_contributor kept
+                     WHERE kept.work_id = work_contributor.work_id
+                       AND kept.role = work_contributor.role AND kept.person_id = ?2)",
+                params![id.0, other],
+            )?;
+            tx.execute(
+                "UPDATE work_contributor SET person_id = ?2 WHERE person_id = ?1",
+                params![id.0, other],
+            )?;
+            tx.execute("DELETE FROM person WHERE id = ?1", [id.0])?;
+        } else {
+            tx.execute(
+                "UPDATE person SET family_name = ?1, given_names = ?2, suffix = ?3,
+                                   literal_name = ?4, sort_key = ?5
+                 WHERE id = ?6",
+                params![family, given, suffix, literal, name.sort_key(), id.0],
+            )?;
+        }
+        tx.commit()?;
+        Ok(same.is_some())
+    }
+
+    /// How many works on the list, trash aside, credit each person.
+    pub fn credits(&self) -> Result<BTreeMap<PersonId, usize>, Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.person_id, count(DISTINCT c.work_id)
+             FROM work_contributor c JOIN work w ON w.id = c.work_id
+             WHERE w.deleted_at IS NULL GROUP BY c.person_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut counts = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let count: i64 = row.get(1)?;
+            counts.insert(PersonId(row.get(0)?), usize::try_from(count).unwrap_or(0));
+        }
+        Ok(counts)
+    }
+
+    /// Every publisher's name as printed on the works of the list,
+    /// trash aside, with the short form cited for it and how many
+    /// works carry it. A name whose works disagree on the short form
+    /// appears once for each.
+    pub fn publishers(&self) -> Result<Vec<(Line, Option<Line>, usize)>, Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT publisher, publisher_short, count(*) AS works FROM work
+             WHERE publisher IS NOT NULL AND deleted_at IS NULL
+             GROUP BY publisher, publisher_short
+             ORDER BY publisher COLLATE NOCASE, publisher_short",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let count: i64 = row.get("works")?;
+            found.push((
+                stored(row, "publisher")?,
+                stored_opt(row, "publisher_short")?,
+                usize::try_from(count).unwrap_or(0),
+            ));
+        }
+        Ok(found)
+    }
+
+    /// Sets the short form cited for a publisher, on every work that
+    /// names it exactly so; nothing clears it. Says how many works.
+    pub fn set_publisher_short(
+        &self,
+        publisher: &Line,
+        short: Option<&Line>,
+        now: Timestamp,
+    ) -> Result<usize, Error> {
+        Ok(self.conn.execute(
+            "UPDATE work SET publisher_short = ?2, updated_at = ?3 WHERE publisher = ?1",
+            params![publisher.as_str(), short.map(Line::as_str), now.to_string()],
+        )?)
     }
 
     /// The owner's categories, in alphabetical order, used or not.

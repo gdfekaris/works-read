@@ -484,8 +484,10 @@ fn a_persons_name_is_corrected_everywhere_at_once() {
         .add_entry(&book("Maps of Small Places", "Okafor", "Ada"), &read, now())
         .unwrap();
     let ada = db.people().unwrap().remove(0);
-    db.rename_person(ada.id, &person("Okafor", "Ada N."))
+    let merged = db
+        .rename_person(ada.id, &person("Okafor", "Ada N."))
         .unwrap();
+    assert!(!merged);
     for id in [a, b] {
         assert_eq!(
             db.work(id).unwrap().details.first_author(),
@@ -587,4 +589,115 @@ fn a_value_the_app_never_wrote_is_reported_not_trusted() {
         db.entries(),
         Err(Error::BadStoredValue { column: "title" })
     ));
+}
+
+#[test]
+fn renaming_a_person_to_anothers_name_makes_them_one() {
+    let db = Database::open_in_memory().unwrap();
+    let read = ReadingDetails::in_year(year(2020));
+    // The same translator, read once family name first and once not.
+    let mut first = book("Alpha", "Varga", "Ilse");
+    first.contributors.push(Contributor {
+        name: person("Le Guin", "Una K."),
+        role: Role::Translator,
+    });
+    let mut second = book("Bravo", "Le Guin", "Una K.");
+    second.contributors.push(Contributor {
+        name: person("Guin", "Una K. Le"),
+        role: Role::Translator,
+    });
+    // On this one both spellings stand in the same role.
+    let mut third = book("Charlie", "Guin", "Una K. Le");
+    third.contributors.push(author("Le Guin", "Una K."));
+    let (a, _) = db.add_entry(&first, &read, now()).unwrap();
+    let (b, _) = db.add_entry(&second, &read, now()).unwrap();
+    let (c, _) = db.add_entry(&third, &read, now()).unwrap();
+    assert_eq!(db.people().unwrap().len(), 3);
+    let wrong = db
+        .people()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == person("Guin", "Una K. Le"))
+        .unwrap();
+    let counts = db.credits().unwrap();
+    assert_eq!(counts[&wrong.id], 2);
+
+    assert!(
+        db.rename_person(wrong.id, &person("Le Guin", "Una K."))
+            .unwrap()
+    );
+    let names: Vec<String> = db
+        .people()
+        .unwrap()
+        .iter()
+        .map(|p| p.name.sort_key())
+        .collect();
+    assert_eq!(names, ["le guin una k.", "varga ilse"]);
+    let right = person("Le Guin", "Una K.");
+    assert_eq!(db.work(a).unwrap().details.contributors[1].name, right);
+    let both = db.work(b).unwrap().details.contributors;
+    assert_eq!(
+        (both[0].name.clone(), both[1].name.clone()),
+        (right.clone(), right.clone())
+    );
+    // Credited once, not twice, where both spellings were authors.
+    let once = db.work(c).unwrap().details.contributors;
+    assert_eq!(once.len(), 1);
+    assert_eq!(once[0].name, right);
+    let counts = db.credits().unwrap();
+    assert_eq!(counts.values().copied().max(), Some(3));
+    db.check().unwrap();
+    assert!(matches!(
+        db.rename_person(wrong.id, &right),
+        Err(Error::NotFound("person"))
+    ));
+}
+
+#[test]
+fn a_publishers_short_form_is_set_once_for_all_its_works() {
+    let db = Database::open_in_memory().unwrap();
+    let read = ReadingDetails::in_year(year(2020));
+    let with = |title: &str, publisher: &str| {
+        let mut work = book(title, "Okafor", "Ada");
+        work.publisher = Some(line(publisher));
+        work
+    };
+    db.add_entry(&with("Alpha", "Harbor House"), &read, now())
+        .unwrap();
+    db.add_entry(&with("Bravo", "Harbor House"), &read, now())
+        .unwrap();
+    let (other, _) = db
+        .add_entry(&with("Charlie", "Northlight Books"), &read, now())
+        .unwrap();
+    db.add_entry(&book("Delta", "Okafor", "Ada"), &read, now())
+        .unwrap();
+    assert_eq!(
+        db.publishers().unwrap(),
+        [
+            (line("Harbor House"), None, 2),
+            (line("Northlight Books"), None, 1)
+        ]
+    );
+    assert_eq!(
+        db.set_publisher_short(&line("Harbor House"), Some(&line("Harbor")), now())
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.publishers().unwrap()[0],
+        (line("Harbor House"), Some(line("Harbor")), 2)
+    );
+    assert_eq!(db.work(other).unwrap().details.publisher_short, None);
+    // Cleared again, and a name no work has changes nothing.
+    assert_eq!(
+        db.set_publisher_short(&line("Harbor House"), None, now())
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.set_publisher_short(&line("No Such House"), Some(&line("X")), now())
+            .unwrap(),
+        0
+    );
+    assert_eq!(db.publishers().unwrap()[0].1, None);
 }
