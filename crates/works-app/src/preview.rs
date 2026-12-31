@@ -10,6 +10,9 @@
 //!   `search:words`, `select:N` (the Nth entry shown, from 0),
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
 //!   `save`, `keep`, `key`, `usekey`, `draft:FILE;FILE`, `size:WxH`.
+//!   `dark` asks for the dark look.
+//! - `WORKS_READ_PREVIEW_CSS`: a stylesheet to lay over the app's own,
+//!   for trying a look. It must be inside the data folder too.
 //! - `WORKS_READ_PREVIEW_PNG`: where to save the picture. It must be
 //!   inside the data folder, the only place the app may write.
 
@@ -49,6 +52,20 @@ fn save(widget: &impl IsA<gtk::Widget>, renderer: &gtk::gsk::Renderer, path: &st
 pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App>) {
     let steps = std::env::var("WORKS_READ_PREVIEW_DO").unwrap_or_default();
     let picture = std::env::var_os("WORKS_READ_PREVIEW_PNG").map(PathBuf::from);
+    if let Some(path) = std::env::var_os("WORKS_READ_PREVIEW_CSS") {
+        match std::fs::read_to_string(&path) {
+            Ok(css) => {
+                let provider = gtk::CssProvider::new();
+                provider.load_from_string(&css);
+                gtk::style_context_add_provider_for_display(
+                    &gtk::prelude::WidgetExt::display(window),
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_USER,
+                );
+            }
+            Err(problem) => eprintln!("preview: the stylesheet could not be read: {problem}"),
+        }
+    }
     let mut wait = 600;
     for step in steps.split(',').filter(|step| !step.is_empty()) {
         let (what, value) = step.split_once(':').unwrap_or((step, ""));
@@ -58,6 +75,10 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             {
                 window.set_default_size(w, h);
             }
+            continue;
+        }
+        if what == "dark" {
+            adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
             continue;
         }
         let message = match what {

@@ -108,6 +108,8 @@ impl CitationText {
     pub fn new() -> Self {
         let widget: Self = glib::Object::new();
         widget.set_hexpand(true);
+        // So that the stylesheet can give citations a face of their own.
+        widget.add_css_class("citation");
         widget.set_accessible_role(gtk::AccessibleRole::Paragraph);
         widget
     }
