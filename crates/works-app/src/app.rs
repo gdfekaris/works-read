@@ -893,7 +893,7 @@ impl SimpleComponent for App {
         window: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        relm4::set_global_css(include_str!("style.css"));
+        crate::look::install();
 
         let notice = adw::Banner::builder()
             .button_label("_Dismiss")

@@ -9,6 +9,7 @@ mod export_page;
 mod form;
 mod key_page;
 mod list;
+mod look;
 mod pages;
 mod pdf;
 #[cfg(feature = "preview")]

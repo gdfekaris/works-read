@@ -1,0 +1,27 @@
+/* The dark colours, laid over the light ones while the system asks
+   for a dark look. */
+:root {
+  --ornament: #b8975a;
+  --ornament-text: #d6bd84;
+  --window-bg-color: #232c31;
+  --window-fg-color: #e4dbc6;
+  --view-bg-color: #283238;
+  --view-fg-color: #e4dbc6;
+  --headerbar-bg-color: #1e262b;
+  --headerbar-fg-color: #e4dbc6;
+  --headerbar-backdrop-color: #212a2f;
+  --headerbar-shade-color: rgb(0 0 0 / 30%);
+  --sidebar-bg-color: #1e262b;
+  --sidebar-fg-color: #e4dbc6;
+  --sidebar-backdrop-color: #212a2f;
+  --sidebar-shade-color: rgb(0 0 0 / 25%);
+  --card-bg-color: #2e3a41;
+  --card-fg-color: #e4dbc6;
+  --popover-bg-color: #2e3a41;
+  --popover-fg-color: #e4dbc6;
+  --dialog-bg-color: #283238;
+  --dialog-fg-color: #e4dbc6;
+  --accent-bg-color: #2c7f88;
+  --accent-fg-color: #f3eddd;
+  --accent-color: #6fc2c4;
+}

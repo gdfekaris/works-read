@@ -1,3 +1,35 @@
+/* The look: the stone, tile, and gilt of an old public library. Plain
+   surfaces the colour of limestone, one accent from the tilework, and
+   ornament kept to the citations and the headings over them.
+
+   The light colours are kept from being bright and the dark ones from
+   being black: both are for reading at length. */
+:root {
+  --ornament: #a8862f;
+  --ornament-text: #5d4a1c;
+  --window-bg-color: #e2dac8;
+  --window-fg-color: #2a251e;
+  --view-bg-color: #ebe4d4;
+  --view-fg-color: #2a251e;
+  --headerbar-bg-color: #d9d0bc;
+  --headerbar-fg-color: #2a251e;
+  --headerbar-backdrop-color: #ddd5c2;
+  --headerbar-shade-color: rgb(70 50 20 / 16%);
+  --sidebar-bg-color: #d9d0bc;
+  --sidebar-fg-color: #2a251e;
+  --sidebar-backdrop-color: #ddd5c2;
+  --sidebar-shade-color: rgb(70 50 20 / 12%);
+  --card-bg-color: #eee8da;
+  --card-fg-color: #2a251e;
+  --popover-bg-color: #eee8da;
+  --popover-fg-color: #2a251e;
+  --dialog-bg-color: #e6dfce;
+  --dialog-fg-color: #2a251e;
+  --accent-bg-color: #1f6870;
+  --accent-fg-color: #f3eddd;
+  --accent-color: #17565d;
+}
+
 /* Everything a size up, for reading at length. A popover takes it from
    the window it belongs to; a tooltip is a window of its own. */
 window,
@@ -10,18 +42,49 @@ listview.entries {
 }
 
 listview.entries > row {
-  padding: 6px 12px;
+  padding: 7px 12px;
   border-radius: 8px;
   margin: 0 6px;
 }
 
-.list-heading {
-  margin-top: 14px;
-  margin-bottom: 2px;
+listview.entries > row:selected {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 20%, transparent);
+}
+
+/* A citation is set as in a printed list of works. The faces are ones
+   the runtime has; none is shipped with the app. */
+.citation {
+  font-family: "Liberation Serif", "DejaVu Serif", serif;
+  font-size: 1.14em;
 }
 
 .details-citation {
+  font-size: 1.3em;
+}
+
+/* A heading over a stretch of the list, cut like an inscription. */
+.list-heading {
+  font-family: "Liberation Serif", "DejaVu Serif", serif;
   font-size: 1.05em;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  margin-top: 20px;
+  margin-bottom: 6px;
+  margin-right: 12px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--ornament);
+  color: var(--ornament-text);
+}
+
+/* The titles over each group of rows, a little spaced. A toast's
+   words are a sentence, not a title. */
+.heading {
+  letter-spacing: 0.08em;
+}
+
+toast .heading {
+  letter-spacing: 0;
 }
 
 /* What the form has to say about what was typed. */
