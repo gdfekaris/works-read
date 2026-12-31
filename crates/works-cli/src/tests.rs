@@ -572,3 +572,187 @@ fn an_export_may_also_write_where_its_file_goes() {
     );
     assert_eq!(folders, [PathBuf::from("/data")]);
 }
+
+/// A made-up reading list as an OpenDocument file at `path`. Each
+/// line is a paragraph; asterisks mark italics.
+fn write_document(path: &Path, lines: &[&str]) {
+    use std::io::Write;
+    let mut body = String::new();
+    for line in lines {
+        body.push_str("<text:p>");
+        for (n, part) in line.split('*').enumerate() {
+            if n % 2 == 1 {
+                body.push_str(&format!(
+                    "<text:span text:style-name=\"I\">{part}</text:span>"
+                ));
+            } else {
+                body.push_str(part);
+            }
+        }
+        body.push_str("</text:p>");
+    }
+    let content = format!(
+        "<?xml version=\"1.0\"?><office:document-content \
+         xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\">\
+         <office:automatic-styles><style:style style:name=\"I\" style:family=\"text\">\
+         <style:text-properties fo:font-style=\"italic\"/></style:style></office:automatic-styles>\
+         <office:body><office:text>{body}</office:text></office:body></office:document-content>"
+    );
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("mimetype", options).unwrap();
+    zip.write_all(b"application/vnd.oasis.opendocument.text")
+        .unwrap();
+    zip.start_file("content.xml", options).unwrap();
+    zip.write_all(content.as_bytes()).unwrap();
+    zip.finish().unwrap();
+}
+
+const OLD_LIST: &[&str] = &[
+    "2020",
+    "Books",
+    "(3)",
+    "Okafor, Ada. *The Salt Road*. Boston: Harbor, 2019. Print.",
+    "---. *Zebra Crossing*. Boston: Harbor, 2019. Print.",
+    "Reyes, Ben. *Low Tide*. Narrated by Di Abbot, Harbor Audio, 2019. Audiobook.",
+    "2019",
+    "Okafor, Ada. *The Salt Road*. Boston: Harbor, 2019. Print.",
+    "Varga, Ilse. A title with no italics. Print.",
+];
+
+#[test]
+fn a_document_is_checked_without_changing_anything() {
+    let (data, out) = (temp_dir("check-data"), temp_dir("check-out"));
+    let document = out.join("list.odt");
+    write_document(&document, OLD_LIST);
+    let document = document.to_str().unwrap();
+
+    let said = cli(&data, day(0), &["check-document", document]).unwrap();
+    assert!(said.starts_with("Paragraphs in the document: 9 "), "{said}");
+    assert!(said.contains("parsed:          4"), "{said}");
+    assert!(said.contains("needs review:    1"), "{said}");
+    assert!(said.contains("skipped:         4"), "{said}");
+    assert!(said.contains("Every paragraph is accounted for."), "{said}");
+    assert!(
+        said.contains("Works: 4. Readings: 5, of which 1 are of a work already read."),
+        "{said}"
+    );
+    assert!(said.contains("no italic title"), "{said}");
+    // Nothing was made in the data folder.
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+
+    let page = out.join("review.html");
+    let said = cli(
+        &data,
+        day(0),
+        &[
+            "check-document",
+            document,
+            "--review",
+            page.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    assert!(said.contains("Wrote the review page to "), "{said}");
+    let written = std::fs::read_to_string(&page).unwrap();
+    assert!(written.contains("Needs review (1)") && written.contains("Cited differently now (1)"));
+    // The page is never written over.
+    assert!(
+        cli(
+            &data,
+            day(0),
+            &[
+                "check-document",
+                document,
+                "--review",
+                page.to_str().unwrap()
+            ]
+        )
+        .is_err()
+    );
+    assert!(
+        cli(
+            &data,
+            day(0),
+            &["check-document", document, "--colour", "red"]
+        )
+        .is_err()
+    );
+    assert!(
+        cli(&data, day(0), &["check-document", "/no/such/list.odt"])
+            .unwrap_err()
+            .contains("could not read the document")
+    );
+    for dir in [data, out] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_document_is_imported_and_reported_on() {
+    let (data, out) = (temp_dir("import-data"), temp_dir("import-out"));
+    assert_eq!(
+        cli(&data, day(0), &["report"]).unwrap(),
+        "No document has been imported into this reading list."
+    );
+    let document = out.join("list.odt");
+    write_document(&document, OLD_LIST);
+    let document = document.to_str().unwrap();
+
+    let said = cli(&data, day(0), &["import-document", document]).unwrap();
+    assert!(
+        said.contains("Every paragraph is accounted for.") && said.contains("Imported into "),
+        "{said}"
+    );
+    assert_eq!(
+        cli(&data, day(0), &["list", "--markdown"]).unwrap(),
+        "2020 (3)\n  Okafor, Ada. *The Salt Road*. Boston: Harbor, 2019. Print.\n  \
+         Okafor, Ada. *Zebra Crossing*. Boston: Harbor, 2019. Print.\n  \
+         Reyes, Ben. *Low Tide*. Narr. Di Abbot. Harbor Audio, 2019. Digital file.\n\
+         2019 (2)\n  Okafor, Ada. *The Salt Road*. Boston: Harbor, 2019. Print.\n  \
+         Varga, Ilse. A title with no italics. Print."
+    );
+    let report = cli(&data, day(0), &["report"]).unwrap();
+    assert!(
+        report.starts_with("Paragraphs kept from the imported document: 9"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Every paragraph is accounted for."),
+        "{report}"
+    );
+    assert!(
+        report.ends_with("Readings still on the list from it: 5."),
+        "{report}"
+    );
+
+    let again = cli(&data, day(0), &["import-document", document]).unwrap_err();
+    assert!(again.contains("already been imported"), "{again}");
+    let not_one = out.join("notes.txt");
+    std::fs::write(&not_one, "Just a text file.").unwrap();
+    let refused = cli(
+        &data,
+        day(0),
+        &["import-document", not_one.to_str().unwrap()],
+    )
+    .unwrap_err();
+    assert!(refused.contains("not an OpenDocument file"), "{refused}");
+    for dir in [data, out] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_review_page_may_be_written_where_it_is_asked_for() {
+    let command = Command::CheckDocument {
+        file: PathBuf::from("/in/list.odt"),
+        review: Some(PathBuf::from("/out/review.html")),
+    };
+    assert_eq!(
+        writable(&command, Path::new("/data")),
+        [PathBuf::from("/data"), PathBuf::from("/out")]
+    );
+}

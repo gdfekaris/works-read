@@ -12,8 +12,8 @@ use works_core::mla::{Style, cite};
 use works_core::paths::DataDir;
 use works_core::{
     BackupOutcome, Contributor, DataFile, Database, Date, Entry, FirstPublished, Format, Invalid,
-    Isbn13, Line, PartialDate, PersonName, Prose, Rating, ReadingDetails, Role, Timestamp,
-    WorkDetails, Year,
+    Isbn13, LegacyStatus, Line, PartialDate, PersonName, Prose, Rating, ReadingDetails, Role,
+    Timestamp, WorkDetails, Year,
 };
 use works_sandbox::Enforced;
 
@@ -31,6 +31,15 @@ Commands:
   export <file>    Write the whole list to a data file
   import <file>    Read a data file into an empty list
   backup           Make today's backup now, if one is due
+  check-document <file.odt> [--review <page.html>]
+                   Read a reading list kept as a document and say what
+                   an import would find, changing nothing. With
+                   --review, also write a page showing every entry
+                   that needs review or would be cited differently
+  import-document <file.odt>
+                   Import that document: every paragraph is kept, and
+                   each entry becomes a work and a reading
+  report           Say what became of an imported document
 
 Options for add:
   --title <text>           Required
@@ -98,9 +107,17 @@ enum Command {
     Limits,
     Init,
     Add(Box<NewEntry>),
-    List { markdown: bool },
+    List {
+        markdown: bool,
+    },
     Export(PathBuf),
     Import(PathBuf),
+    CheckDocument {
+        file: PathBuf,
+        review: Option<PathBuf>,
+    },
+    ImportDocument(PathBuf),
+    Report,
     Backup,
 }
 
@@ -335,6 +352,17 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
         "backup" => Command::Backup,
         "export" => Command::Export(file("a file to write")?),
         "import" => Command::Import(file("a file to read")?),
+        "import-document" => Command::ImportDocument(file("a document to read")?),
+        "report" => Command::Report,
+        "check-document" => {
+            let file = file("a document to read")?;
+            let review = match options.as_slice() {
+                [] => None,
+                [(option, page)] if option == "--review" => Some(PathBuf::from(page)),
+                [(option, _), ..] => return Err(format!("not understood: {option}")),
+            };
+            Command::CheckDocument { file, review }
+        }
         "add" => Command::Add(Box::new(parse_add(&options, &flags)?)),
         _ => return Err(format!("not understood: {name}")),
     };
@@ -347,6 +375,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
             .first()
             .map(|(option, _)| option)
             .or(flags.iter().find(|flag| *flag != "--markdown")),
+        Command::CheckDocument { .. } => flags.first(),
         _ => options.first().map(|(option, _)| option).or(flags.first()),
     };
     if let Some(option) = stray {
@@ -448,11 +477,17 @@ impl Limits {
     }
 }
 
-/// The folders a command may change: the data folder, and for an
-/// export the folder the file goes in.
+/// The folders a command may change: the data folder, and for a
+/// command that writes a file of the owner's choosing the folder that
+/// file goes in.
 fn writable(command: &Command, data: &Path) -> Vec<PathBuf> {
     let mut folders = vec![data.to_owned()];
-    if let Command::Export(file) = command
+    let written = match command {
+        Command::Export(file) => Some(file),
+        Command::CheckDocument { review, .. } => review.as_ref(),
+        _ => None,
+    };
+    if let Some(file) = written
         && let Ok(file) = std::path::absolute(file)
         && let Some(folder) = file.parent()
     {
@@ -486,6 +521,16 @@ fn list(entries: &[Entry], markdown: bool) -> String {
         });
     }
     lines.join("\n")
+}
+
+/// Reads a document and works out what importing it would write.
+fn planned(file: &Path) -> Result<works_core::import::Plan, String> {
+    let document = works_core::import::odt::read_file(file).map_err(explain)?;
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    works_core::import::plan(&document, &name).map_err(explain)
 }
 
 fn add(db: &Database, new: &NewEntry, now: Timestamp) -> Result<String, String> {
@@ -526,6 +571,19 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
             let folders = writable(&command, data);
             let folders: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
             return Ok(limits.describe(&folders));
+        }
+        Command::CheckDocument { file, review } => {
+            let plan = planned(&file)?;
+            let mut said = plan.report.summary();
+            if let Some(page) = review {
+                works_core::paths::write_new(
+                    &page,
+                    works_core::import::review_page(&plan).as_bytes(),
+                )
+                .map_err(explain)?;
+                said.push_str(&format!("\nWrote the review page to {}.", page.display()));
+            }
+            return Ok(said);
         }
         _ => {}
     }
@@ -568,6 +626,46 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
                 file.display()
             ))
         }
+        Command::CheckDocument { .. } => Ok(String::new()),
+        Command::ImportDocument(file) => {
+            let plan = planned(&file)?;
+            if !plan.report.balances() {
+                return Err(format!(
+                    "The document's paragraphs are not all accounted for, so nothing was imported.\n{}",
+                    plan.report.summary()
+                ));
+            }
+            db.import_document(&plan, now).map_err(explain)?;
+            Ok(format!(
+                "{}\nImported into {}.",
+                plan.report.summary(),
+                dir.database().display()
+            ))
+        }
+        Command::Report => {
+            let kept = db.legacy_entries().map_err(explain)?;
+            if kept.is_empty() {
+                return Ok("No document has been imported into this reading list.".into());
+            }
+            let count = |status| kept.iter().filter(|e| e.details.status == status).count();
+            let (parsed, review, skipped) = (
+                count(LegacyStatus::Parsed),
+                count(LegacyStatus::NeedsReview),
+                count(LegacyStatus::Skipped),
+            );
+            let linked = kept.iter().filter(|e| e.details.reading.is_some()).count();
+            Ok(format!(
+                "Paragraphs kept from the imported document: {}\n  parsed:       {parsed:4}\n  \
+                 needs review: {review:4}\n  skipped:      {skipped:4}\n\
+                 {}\nReadings still on the list from it: {linked}.",
+                kept.len(),
+                if parsed + review + skipped == kept.len() {
+                    "  Every paragraph is accounted for."
+                } else {
+                    "  THE COUNTS DO NOT BALANCE."
+                }
+            ))
+        }
         Command::Backup => Ok(match backup.map_err(explain)? {
             BackupOutcome::Written(path) => format!("Wrote {}.", path.display()),
             BackupOutcome::Unchanged => "Nothing has changed since the last backup.".into(),
@@ -595,8 +693,10 @@ fn main() -> ExitCode {
     // The data folder must exist before the limits are set, since a
     // folder that is not there cannot be named in them. `where` only
     // reports, and makes nothing.
-    if !matches!(request.command, Command::Version | Command::Where)
-        && let Err(problem) = DataDir::open(&data)
+    if !matches!(
+        request.command,
+        Command::Version | Command::Where | Command::CheckDocument { .. }
+    ) && let Err(problem) = DataDir::open(&data)
     {
         eprintln!("works-read-cli: {}", explain(problem));
         return ExitCode::FAILURE;
