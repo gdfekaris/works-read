@@ -185,6 +185,10 @@ fn keys_and_passphrases_are_checked() {
     assert!(ApiKey::new("k".repeat(MAX_KEY_BYTES)).is_some());
     assert!(Passphrase::new(String::new()).is_none());
     assert!(Passphrase::new(" ".into()).is_some());
+    assert!(passphrase("correct horse").same_as(&passphrase("correct horse")));
+    assert!(!passphrase("correct horse").same_as(&passphrase("correct horse ")));
+    assert!(passphrase("correct horse").long_enough());
+    assert!(!passphrase("short").long_enough());
 }
 
 /// A new, empty folder for one test.

@@ -7,6 +7,7 @@ mod citation;
 mod details;
 mod export_page;
 mod form;
+mod key_page;
 mod list;
 mod pages;
 mod pdf;

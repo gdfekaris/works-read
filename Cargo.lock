@@ -1659,6 +1659,7 @@ dependencies = [
  "pangocairo",
  "relm4",
  "works-core",
+ "works-keys",
  "works-sandbox",
 ]
 

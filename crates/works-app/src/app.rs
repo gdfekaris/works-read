@@ -1,7 +1,8 @@
 //! The window: the list on one side, the selected entry on the other.
 
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::path::PathBuf;
+use std::time::{Instant, SystemTime};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
@@ -13,12 +14,14 @@ use works_core::paths::DataDir;
 use works_core::{
     CategoryId, Database, Entry, Line, PersonId, ReadingId, Timestamp, WorkId, WorkType, Year,
 };
+use works_keys::{ApiKey, KdfParams, Passphrase, Session};
 use works_sandbox::Enforced;
 
 use crate::citation::CitationText;
 use crate::details;
 use crate::export_page::{self, Choice, FileKind};
 use crate::form::{FormView, Purpose};
+use crate::key_page::{self, Held};
 use crate::list::{List, Row};
 use crate::pages;
 
@@ -121,6 +124,25 @@ pub enum Msg {
     RenamePerson(PersonId, String),
     RenameCategory(CategoryId, String),
     RemoveCategory(CategoryId),
+    /// Something typed on the key page was not usable; the text says
+    /// what.
+    KeyRefused(&'static str),
+    /// Save the key under the passphrase, and use it.
+    KeySave(ApiKey, Passphrase),
+    /// Use the key without saving it.
+    KeyUse(ApiKey),
+    /// Open the saved key with the passphrase.
+    KeyUnlock(Passphrase),
+    /// Locking or unlocking finished: the key, or why not.
+    KeyDone(Result<ApiKey, String>),
+    /// Forget the key held in memory.
+    KeyLock,
+    /// Delete the saved key.
+    KeyRemove,
+    /// The monthly ceiling, in US cents.
+    SetCeiling(u32),
+    /// Time has passed: forget the key if it has gone unused.
+    Tick,
     /// What to write was chosen; ask where.
     ExportChosen(Choice),
     /// Where to write was chosen.
@@ -144,6 +166,8 @@ pub enum Page {
     People,
     Categories,
     Export,
+    /// The API key and the month's spending.
+    Key,
 }
 
 /// What each choice of grouping and order is called in the menus, in
@@ -192,6 +216,12 @@ pub struct App {
     /// The page open in the entry's pane, if one is.
     page: Option<Page>,
     done_button: gtk::Button,
+    /// The API key while the app holds it.
+    session: Session,
+    /// Where a saved key is kept; nothing without a data folder.
+    key_file: Option<PathBuf>,
+    /// The key is being locked or unlocked on another thread.
+    key_busy: bool,
 }
 
 /// The form on screen and what it is for.
@@ -395,6 +425,9 @@ impl App {
                     .collect();
                 Ok(export_page::page(&years, sender))
             }
+            Page::Key => db
+                .month_spending(now())
+                .map(|month| key_page::page(self.held(), Some(&month), self.key_busy, sender)),
         };
         match built {
             Ok(widget) => {
@@ -408,6 +441,47 @@ impl App {
             }
             Err(problem) => self.problem(&problem),
         }
+    }
+
+    /// What the app holds of the key just now.
+    fn held(&self) -> Held {
+        if self.session.is_unlocked() {
+            Held::Unlocked {
+                saved: self.session.is_saved(),
+            }
+        } else if self.session.is_saved() {
+            Held::Locked
+        } else {
+            Held::Nothing
+        }
+    }
+
+    /// Draws the key page again if it is the one showing.
+    fn refresh_key_page(&mut self, sender: &ComponentSender<Self>) {
+        if self.page == Some(Page::Key) {
+            self.show_page(Page::Key, sender);
+        }
+    }
+
+    /// Runs the slow part of locking or unlocking the key, which works
+    /// through half a gigabyte of memory by design, off the window's
+    /// thread, and sends the result back as [`Msg::KeyDone`].
+    fn key_work(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        work: impl FnOnce() -> Result<ApiKey, works_keys::KeyFileError> + Send + 'static,
+    ) {
+        self.key_busy = true;
+        self.refresh_key_page(sender);
+        let sender = sender.clone();
+        glib::spawn_future_local(async move {
+            let done = gtk::gio::spawn_blocking(work).await;
+            sender.input(Msg::KeyDone(match done {
+                Ok(Ok(key)) => Ok(key),
+                Ok(Err(problem)) => Err(problem.to_string()),
+                Err(_) => Err("the work on the key stopped unexpectedly".to_owned()),
+            }));
+        });
     }
 
     /// Leaves the page and reads the list again, since what the page
@@ -730,6 +804,11 @@ impl SimpleComponent for App {
         // list would be.
         let mut db = None;
         let mut originals = BTreeMap::new();
+        let key_file = match &init.start {
+            Start::Ready(dir) => Some(dir.key_file()),
+            Start::NoDataFolder(_) => None,
+        };
+        let key_saved = key_file.as_ref().is_some_and(|file| file.exists());
         let opened = match init.start {
             Start::Ready(dir) => Database::open(&dir, now())
                 .and_then(|opened| {
@@ -821,6 +900,7 @@ impl SimpleComponent for App {
             ("People", || Msg::ShowPage(Page::People)),
             ("Categories", || Msg::ShowPage(Page::Categories)),
             ("Export…", || Msg::ShowPage(Page::Export)),
+            ("API Key and Spending", || Msg::ShowPage(Page::Key)),
             ("Trash", || Msg::ShowTrash),
             ("About works-read", || Msg::About),
         ] {
@@ -1009,7 +1089,17 @@ impl SimpleComponent for App {
             keep_button,
             page: None,
             done_button,
+            session: Session::locked(key_saved, Instant::now()),
+            key_file,
+            key_busy: false,
         };
+        // The key is forgotten after a quarter of an hour without use;
+        // looking twice a minute is often enough.
+        let tick = sender.clone();
+        glib::timeout_add_seconds_local(30, move || {
+            tick.input(Msg::Tick);
+            glib::ControlFlow::Continue
+        });
         #[cfg(feature = "preview")]
         let started = std::time::Instant::now();
         model.load();
@@ -1109,6 +1199,81 @@ impl SimpleComponent for App {
                 self.show_entry();
             }
             Msg::ShowPage(page) => self.show_page(page, &sender),
+            Msg::KeyRefused(why) => self.say(why),
+            Msg::KeySave(key, passphrase) => {
+                let Some(file) = self.key_file.clone() else {
+                    return;
+                };
+                self.session = Session::locked(true, Instant::now());
+                self.key_work(&sender, move || {
+                    let sealed = works_keys::seal(&key, &passphrase, KdfParams::DEFAULT)?;
+                    works_keys::save(&file, &sealed)?;
+                    Ok(key)
+                });
+            }
+            Msg::KeyUse(key) => {
+                self.session.unlock(key, false, Instant::now());
+                self.say("The key is in use and is not saved.");
+                self.refresh_key_page(&sender);
+            }
+            Msg::KeyUnlock(passphrase) => {
+                let Some(file) = self.key_file.clone() else {
+                    return;
+                };
+                self.key_work(&sender, move || {
+                    let sealed =
+                        works_keys::load(&file)?.ok_or(works_keys::KeyFileError::CannotOpen)?;
+                    works_keys::open(&sealed, &passphrase)
+                });
+            }
+            Msg::KeyDone(outcome) => {
+                self.key_busy = false;
+                let saved = self.key_file.as_ref().is_some_and(|file| file.exists());
+                match outcome {
+                    Ok(key) => {
+                        self.session.unlock(key, saved, Instant::now());
+                        self.say("The key is in use.");
+                    }
+                    Err(why) => {
+                        self.session = Session::locked(saved, Instant::now());
+                        self.say(&format!("That did not work: {why}."));
+                    }
+                }
+                self.refresh_key_page(&sender);
+            }
+            Msg::KeyLock => {
+                self.session.lock();
+                self.refresh_key_page(&sender);
+            }
+            Msg::KeyRemove => {
+                let removed = match &self.key_file {
+                    Some(file) => match std::fs::remove_file(file) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    },
+                    None => Ok(()),
+                };
+                match removed {
+                    Ok(()) => {
+                        self.session.forget();
+                        self.say("The saved key was removed.");
+                    }
+                    Err(why) => self.say(&format!("The saved key could not be removed: {why}.")),
+                }
+                self.refresh_key_page(&sender);
+            }
+            Msg::SetCeiling(cents) => {
+                let Some(db) = &self.db else { return };
+                if let Err(problem) = db.set_spending_ceiling(cents) {
+                    self.problem(&problem);
+                }
+            }
+            Msg::Tick => {
+                if self.session.lock_if_idle(Instant::now()) {
+                    self.say("The API key was forgotten after 15 minutes without use.");
+                    self.refresh_key_page(&sender);
+                }
+            }
             Msg::ClosePage => {
                 if self.page.is_some() {
                     self.close_page();

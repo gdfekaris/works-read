@@ -123,6 +123,11 @@ impl Passphrase {
         (!text.is_empty()).then_some(Self(text))
     }
 
+    /// Whether two passphrases are the same, as when one is typed twice.
+    pub fn same_as(&self, other: &Self) -> bool {
+        *self.0 == *other.0
+    }
+
     /// Whether it is long enough to lock a new key file with.
     pub fn long_enough(&self) -> bool {
         self.0.chars().count() >= MIN_PASSPHRASE_CHARS

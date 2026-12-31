@@ -41,6 +41,12 @@ impl DataDir {
         self.0.join("backups")
     }
 
+    /// The API key, encrypted under the owner's passphrase, if they
+    /// chose to save it.
+    pub fn key_file(&self) -> PathBuf {
+        self.0.join("api-key")
+    }
+
     /// The folder the log and its older parts are kept in.
     pub fn logs(&self) -> PathBuf {
         self.0.join("logs")

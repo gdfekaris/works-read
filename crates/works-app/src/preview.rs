@@ -9,7 +9,7 @@
 //! - `WORKS_READ_PREVIEW_DO`: what to do first, separated by commas:
 //!   `search:words`, `select:N` (the Nth entry shown, from 0),
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
-//!   `save`, `keep`, `size:WxH`.
+//!   `save`, `keep`, `key`, `size:WxH`.
 //! - `WORKS_READ_PREVIEW_PNG`: where to save the picture. It must be
 //!   inside the data folder, the only place the app may write.
 
@@ -75,6 +75,7 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "people" => Some(Msg::ShowPage(crate::app::Page::People)),
             "categories" => Some(Msg::ShowPage(crate::app::Page::Categories)),
             "export" => Some(Msg::ShowPage(crate::app::Page::Export)),
+            "key" => Some(Msg::ShowPage(crate::app::Page::Key)),
             "group" => value.parse().ok().map(Msg::PreviewGroup),
             "order" => value.parse().ok().map(Msg::PreviewOrder),
             "select" => value.parse().ok().map(Msg::PreviewSelect),
