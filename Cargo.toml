@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "MIT"
+repository = "https://github.com/gdfekaris/works-read"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Running other programs and handing files to other applications are
+# banned; the paths live in clippy.toml.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# Outside tests, a failure is reported to the owner in plain words
+# rather than ending the app.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+# Arithmetic that overflows stops the app rather than wrapping into a
+# wrong size or index, as it does in development builds. Files the owner
+# picks reach code that counts bytes and entries.
+[profile.release]
+overflow-checks = true
