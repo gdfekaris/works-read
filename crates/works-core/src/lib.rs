@@ -4,6 +4,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod error;
+pub mod log;
+pub mod paths;
+
+pub use error::Error;
+
 /// The app's version, as shown to the owner.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
