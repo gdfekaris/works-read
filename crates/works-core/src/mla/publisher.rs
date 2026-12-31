@@ -75,7 +75,12 @@ pub(super) fn shorten(name: &str) -> String {
     if !press {
         while words.len() > 1 {
             let Some(last) = words.last() else { break };
-            if !DESCRIPTIVE_WORDS.contains(&last.to_lowercase().as_str()) {
+            // "Review of Books" is a name, not a firm that sells
+            // reviews: after a joining word the last word stays.
+            let joined = words.len() >= 2
+                && ["of", "for", "the", "and", "&"]
+                    .contains(&words[words.len() - 2].to_lowercase().as_str());
+            if joined || !DESCRIPTIVE_WORDS.contains(&last.to_lowercase().as_str()) {
                 break;
             }
             words.pop();
@@ -113,6 +118,8 @@ mod tests {
             ("Tidewater House", "Tidewater"),
             ("Tidewater House Books", "Tidewater"),
             ("Gull Classics", "Gull Classics"),
+            ("Lakeland Review of Books", "Lakeland Review of Books"),
+            ("Harbor & House", "Harbor & House"),
             ("Harbor & Co.", "Harbor"),
             ("Harbor and Company", "Harbor"),
             ("Lakeland Publishing Company", "Lakeland"),

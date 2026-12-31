@@ -508,3 +508,15 @@ fn a_publishers_name_is_kept_as_printed_and_cited_shortened() {
         "Reyes, Ben. *Low Tide*. Lakeland: Lakeland UP, 2019. Print."
     );
 }
+
+#[test]
+fn an_audiobook_narrated_by_its_author() {
+    assert_eq!(
+        round("Reyes, Ben. *Low Tide*. Narrated by author, Harbor Audio, 2019. Audiobook."),
+        "Reyes, Ben. *Low Tide*. Narr. Ben Reyes. Harbor Audio, 2019. Digital file."
+    );
+    assert!(
+        refused("*Low Tide*. Narrated by Author, Harbor Audio, 2019. Audiobook.")
+            .contains("no author is named")
+    );
+}

@@ -651,7 +651,23 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
             let (narrator, rest) = whole
                 .split_once(", ")
                 .ok_or("a narrator with no publisher or year")?;
-            for name in credited(narrator, known)? {
+            // "Narrated by author": whoever the entry names as author.
+            let narrators = if ["author", "the author"].contains(&narrator.to_lowercase().as_str())
+            {
+                let authors: Vec<PersonName> = work
+                    .contributors
+                    .iter()
+                    .filter(|c| c.role == Role::Author)
+                    .map(|c| c.name.clone())
+                    .collect();
+                if authors.is_empty() {
+                    return Err("narrated by its author, but no author is named");
+                }
+                authors
+            } else {
+                credited(narrator, known)?
+            };
+            for name in narrators {
                 work.contributors.push(Contributor {
                     name,
                     role: Role::Narrator,
