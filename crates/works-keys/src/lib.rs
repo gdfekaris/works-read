@@ -13,6 +13,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod session;
+
 use std::fmt;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -352,6 +354,8 @@ pub fn load(path: &Path) -> Result<Option<Vec<u8>>, KeyFileError> {
     }
     Ok(Some(bytes))
 }
+
+pub use session::Session;
 
 #[cfg(test)]
 mod tests;
