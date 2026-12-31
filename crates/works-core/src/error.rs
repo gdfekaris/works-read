@@ -36,6 +36,8 @@ pub enum Error {
     /// A stored value is one the app would never have written, so the
     /// file was changed by something else. Names the column.
     BadStoredValue { column: &'static str },
+    /// A document could not be put together for export.
+    ExportFailed,
     /// The document has been imported into this reading list before.
     AlreadyImported,
     /// A document to import was refused. Nothing was changed.
@@ -91,6 +93,7 @@ impl Error {
             | Self::Invalid(_)
             | Self::NotFound(_)
             | Self::AlreadyImported
+            | Self::ExportFailed
             | Self::Document(_)
             | Self::DataFile(_) => None,
         }
@@ -138,6 +141,7 @@ impl fmt::Display for Error {
             Self::Invalid(refused) => refused.fmt(f),
             Self::DataFile(problem) => problem.fmt(f),
             Self::Document(problem) => problem.fmt(f),
+            Self::ExportFailed => f.write_str("The document could not be put together."),
             Self::AlreadyImported => {
                 f.write_str("That document has already been imported into this reading list.")
             }
@@ -172,6 +176,7 @@ impl std::error::Error for Error {
             | Self::DataFile(_)
             | Self::Document(_)
             | Self::AlreadyImported
+            | Self::ExportFailed
             | Self::InTrash
             | Self::NameTaken
             | Self::BadStoredValue { .. }
