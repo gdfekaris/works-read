@@ -17,10 +17,7 @@ use crate::http::{Host, Method, NetError, Request, Response, Transport};
 pub const API_VERSION: &str = "2026-10-21";
 /// Lets another model answer when the first declines a request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
-/// The model used unless the owner picks another.
-pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
-/// The models the owner can pick from.
-pub const MODELS: [&str; 3] = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
+pub use works_core::DEFAULT_MODEL;
 /// The most photos one request carries.
 pub const MAX_PHOTOS: usize = 8;
 /// The most input tokens one photo can cost, whatever its size: the

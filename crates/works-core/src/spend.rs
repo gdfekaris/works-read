@@ -126,6 +126,16 @@ impl Price {
     }
 }
 
+/// The models the owner can pick from, dearest first, with what each
+/// is called on screen.
+pub const MODELS: [(&str, &str); 3] = [
+    ("claude-opus-5-6", "Claude Opus 5.6"),
+    ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
+];
+/// The model used unless the owner picks another.
+pub const DEFAULT_MODEL: &str = MODELS[0].0;
+
 /// The monthly ceiling a new reading list starts with: 30 US dollars.
 pub const DEFAULT_CEILING_CENTS: u32 = 3000;
 /// The highest ceiling that can be set: 1,000 US dollars.
@@ -216,6 +226,14 @@ mod tests {
         assert_eq!(Micros(10_001).to_string(), "$0.02");
         assert_eq!(Micros::from_cents(3000).to_string(), "$30.00");
         assert_eq!(Micros::from_cents(123_456).to_string(), "$1234.56");
+    }
+
+    #[test]
+    fn every_model_offered_has_a_listed_price() {
+        for (model, _) in MODELS {
+            assert_ne!(Price::of(model), UNKNOWN_MODEL, "{model}");
+        }
+        assert_eq!(DEFAULT_MODEL, "claude-opus-5-6");
     }
 
     #[test]

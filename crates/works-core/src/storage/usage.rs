@@ -4,7 +4,9 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use super::Database;
-use crate::spend::{DEFAULT_CEILING_CENTS, MAX_CEILING_CENTS, Micros, Price, Task, Usage};
+use crate::spend::{
+    DEFAULT_CEILING_CENTS, DEFAULT_MODEL, MAX_CEILING_CENTS, MODELS, Micros, Price, Task, Usage,
+};
 use crate::{Error, Timestamp};
 
 /// A request the ceiling has let through, to be settled when its answer
@@ -22,6 +24,7 @@ pub struct MonthSpending {
 }
 
 const CEILING: &str = "spending_ceiling_cents";
+const MODEL: &str = "model";
 
 fn stored(count: u64) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
@@ -85,6 +88,35 @@ impl Database {
             "INSERT INTO setting (name, value) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
             params![CEILING, cents.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// The model the owner has picked for reading photos. A stored
+    /// name that is not one the app offers counts as no choice.
+    pub fn model(&self) -> Result<&'static str, Error> {
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM setting WHERE name = ?1", [MODEL], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(MODELS
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| stored.as_deref() == Some(id))
+            .unwrap_or(DEFAULT_MODEL))
+    }
+
+    /// Picks the model for reading photos, one of [`MODELS`].
+    pub fn set_model(&self, model: &str) -> Result<(), Error> {
+        if !MODELS.iter().any(|(id, _)| *id == model) {
+            return Err(Error::NotFound("model"));
+        }
+        self.conn.execute(
+            "INSERT INTO setting (name, value) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            params![MODEL, model],
         )?;
         Ok(())
     }
@@ -418,6 +450,27 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn the_model_is_one_the_app_offers_or_the_default() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.model().unwrap(), "claude-opus-5-6");
+        db.set_model("claude-haiku-5-5").unwrap();
+        assert_eq!(db.model().unwrap(), "claude-haiku-5-5");
+        assert!(db.set_model("some-other-model").is_err());
+        assert!(db.set_model("").is_err());
+        assert_eq!(db.model().unwrap(), "claude-haiku-5-5");
+        // A name written by something else is not used.
+        db.conn
+            .execute(
+                "UPDATE setting SET value = 'evil\r\nmodel' WHERE name = 'model'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(db.model().unwrap(), "claude-opus-5-6");
+        // The ceiling is untouched by any of it.
+        assert_eq!(db.spending_ceiling().unwrap(), Micros::from_cents(3000));
     }
 
     #[test]

@@ -31,7 +31,7 @@ pub use model::{
     Person, PersonId, PersonName, Reading, ReadingDetails, ReadingId, Verbatim, Work, WorkDetails,
     WorkId,
 };
-pub use spend::{Micros, Price, Task, Usage};
+pub use spend::{DEFAULT_MODEL, MODELS, Micros, Price, Task, Usage};
 pub use storage::{
     BackupOutcome, DataFile, DataFileProblem, Database, Imported, MonthSpending, Reserved,
 };
