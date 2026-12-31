@@ -403,6 +403,8 @@ const MEDIA: &[(&str, Format, Option<&str>)] = &[
     ("DVD", Format::Print, Some("DVD")),
     ("Film", Format::Print, None),
     ("Web", Format::Print, None),
+    // A typescript.
+    ("TS", Format::Print, Some("TS")),
 ];
 
 /// Whether an element is a page or a span of pages: "12", "245-326",
@@ -459,35 +461,80 @@ fn issuer(work: &mut WorkDetails, text: &str) -> Result<(), Unread> {
     Ok(())
 }
 
-/// Takes a note in brackets out of a stretch of text, leaving a mark
-/// where it stood. Only a note of some length counts: short brackets
-/// are part of a name or a title.
-fn lift_note(text: &str) -> Result<(String, Option<String>), Unread> {
-    const MARK: char = '\u{1}';
-    let Some(open) = text.find('(') else {
-        return Ok((text.to_owned(), None));
-    };
-    let close = text[open..]
-        .find(')')
-        .map(|at| open + at)
-        .ok_or("a bracket that is never closed")?;
-    let note = &text[open + 1..close];
-    if note.chars().count() < 12 {
-        return Err("brackets that are not a note");
+/// Takes a note in brackets out of an entry: "(Collects issues 1-6 of
+/// the comic …)". A note opens with a bracket after a space, runs to
+/// the bracket that closes it, brackets within it and all, and is of
+/// some length. Brackets set against a word ("Semiotext(e)") and the
+/// short marks after a name ("(w)") are not notes and stay.
+///
+/// Gives back the entry without the note, and the note.
+fn lift_note(entry: &str) -> Result<(String, Option<String>), Unread> {
+    let mut search = 0;
+    while let Some(found) = entry[search..].find(" (") {
+        let open = search + found + 1;
+        let mut depth = 0usize;
+        let mut close = None;
+        for (at, c) in entry[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        close = Some(open + at);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close.ok_or("a bracket that is never closed")?;
+        let note = &entry[open + 1..close];
+        if note.chars().count() < 12 {
+            // A mark after a name, or a year: not a note. Look further.
+            search = close;
+            continue;
+        }
+        let after = &entry[close + 1..];
+        if lift_note(after)?.1.is_some() {
+            return Err("more than one note in brackets");
+        }
+        // The note may have stood before the full stop of the element
+        // it follows, or have brought a stop of its own.
+        let before = entry[..open].trim_end();
+        let after = after.trim_start();
+        let joined = match (before.ends_with('.'), after.strip_prefix('.')) {
+            (true, Some(rest)) => format!("{before}{rest}"),
+            (false, None) if !after.is_empty() => format!("{before}. {after}"),
+            (_, Some(_)) => format!("{before}{after}"),
+            _ => format!("{before} {after}"),
+        };
+        return Ok((joined.trim().to_owned(), Some(note.trim().to_owned())));
     }
-    let rest = format!("{}{MARK}{}", &text[..open], &text[close + 1..]);
-    if rest.contains(['(', ')']) {
-        return Err("more than one note in brackets");
-    }
-    Ok((rest, Some(note.to_owned())))
+    Ok((entry.to_owned(), None))
+}
+
+/// An entry marked with asterisks, cut back into its stretches.
+fn from_marked(entry: &str) -> Vec<Piece> {
+    entry
+        .split('*')
+        .enumerate()
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(n, text)| {
+            if n % 2 == 1 {
+                Piece::Italic(text.to_owned())
+            } else {
+                Piece::Text(text.to_owned())
+            }
+        })
+        .collect()
 }
 
 /// The elements of an entry after its title, each recognised for what
 /// it is and written to the work. Every element must be recognised.
 fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unread> {
-    const MARK: char = '\u{1}';
-    let (text, note) = lift_note(text)?;
-    let mut note = note;
+    // "N. pag." says there are no page numbers; written as one word
+    // here so that its full stop does not cut it in two.
+    let text = text.replace("N. pag", "Npag");
     let text = text.trim();
     let text = text.strip_prefix('.').unwrap_or(text).trim();
     let text = text.strip_suffix('.').unwrap_or(text);
@@ -498,8 +545,7 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
 
     // What kind of element a part opens, if it is plain on its face.
     let opens = |part: &str| -> bool {
-        let bare = part.replace(MARK, "");
-        let bare = bare.trim();
+        let bare = part.trim();
         CREDITS.iter().any(|(label, _)| *label == bare)
             || MEDIA.iter().any(|(word, _, _)| *word == bare)
             || FirstPublished::try_from(bare.to_owned()).is_ok()
@@ -513,35 +559,23 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
     let mut seen_medium = false;
     let mut placed = false;
     let mut no_place = false;
+    let mut lone_publisher = true;
     let mut credits_begun = false;
     let mut at = 0;
     while at < parts.len() {
         let part = parts[at];
         at += 1;
-        // A note stands with the element it follows, and is kept apart.
-        let (part, noted) = match part.split_once(MARK) {
-            Some((before, after)) if after.trim().is_empty() => (before.trim(), true),
-            Some(_) => return Err("a note in brackets in the middle of an element"),
-            None => (part, false),
-        };
-        if noted {
-            let text = note.take().ok_or("a note in brackets that was lost")?;
-            work.notes = Some(Prose::new(&text).map_err(|_| "a note that is too long or odd")?);
-        }
         if part.is_empty() {
             continue;
         }
 
         if seen_medium {
-            if no_place && work.format != Format::Audiobook && work.work_type != WorkType::Film {
-                return Err("a printed book with a publisher and no place");
+            if no_place && !lone_publisher {
+                return Err("a place and publisher run together with commas");
             }
             // Whatever follows the medium is the series, to the end.
             let mut series = part.to_owned();
             for more in &parts[at..] {
-                if more.contains(MARK) {
-                    return Err("a note in brackets after the series");
-                }
                 series.push_str(". ");
                 series.push_str(more);
             }
@@ -562,17 +596,16 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
             // ("T. R. Hale"), so only after a lone capital letter do
             // the names carry on into the next part.
             let after_initial = |names: &str| {
-                names
-                    .rsplit(' ')
-                    .next()
-                    .is_some_and(|word| word.len() == 1 && word.chars().all(char::is_uppercase))
+                names.rsplit(' ').next().is_some_and(|word| {
+                    // "T", or run together as in "R.F.C".
+                    word.chars().all(|c| c.is_uppercase() || c == '.')
+                        && word.chars().last().is_some_and(char::is_uppercase)
+                        && word.chars().filter(|c| c.is_uppercase()).count() <= 4
+                })
             };
             while at < parts.len()
                 && (names.is_empty() || (after_initial(&names) && !opens(parts[at])))
             {
-                if parts[at].contains(MARK) {
-                    return Err("a note in brackets among the names of a credit");
-                }
                 if !names.is_empty() {
                     names.push_str(". ");
                 }
@@ -655,22 +688,35 @@ fn elements(work: &mut WorkDetails, text: &str, known: &Known) -> Result<(), Unr
             issuer(work, part)?;
             placed = true;
             no_place = true;
+            // "Burbank, DC Comics, 2022" is a place and a publisher
+            // with a comma for the colon, not a publisher's name.
+            lone_publisher = !part
+                .rsplit_once(", ")
+                .is_some_and(|(who, _)| who.contains(", "));
         } else if part.ends_with(" ed") && part.chars().count() <= 30 {
             work.edition_statement = Some(line(&format!("{part}."))?);
+        } else if part == "Npag" && placed {
+            // No page numbers: nothing to record.
         } else if is_pages(part) && placed {
             work.location = Some(line(part)?);
         } else {
             return Err("an element that is none of the kinds the app reads");
         }
     }
-    if note.is_some() {
-        return Err("a note in brackets that stands with no element");
-    }
     if !seen_medium {
         return Err("no medium at the end");
     }
-    if no_place && work.format != Format::Audiobook && work.work_type != WorkType::Film {
-        return Err("a printed book with a publisher and no place");
+    if no_place && !lone_publisher {
+        return Err("a place and publisher run together with commas");
+    }
+    // A year and no publisher at all: the year it came out, not the
+    // year of some earlier publication.
+    if !placed
+        && let Some(only) = &work.original_publication
+        && let Some(year) = year(only.as_str())
+    {
+        work.publication_date = Some(PartialDate::in_year(year));
+        work.original_publication = None;
     }
     Ok(())
 }
@@ -683,7 +729,11 @@ pub fn read(
     above: Option<&Opening>,
     known: &Known,
 ) -> Result<Read, Unread> {
-    let pieces = pieces(paragraph);
+    if paragraph.text.as_str().contains('*') {
+        return Err("an asterisk, which the app uses to mark italics");
+    }
+    let (entry, note) = lift_note(&marked(paragraph))?;
+    let pieces = from_marked(&entry);
     let films = section.is_some_and(|s| {
         let s = s.to_lowercase();
         s.contains("movie") || s.contains("film")
@@ -730,9 +780,6 @@ pub fn read(
                     }
                     work.container_title = Some(line(whole)?);
                     elements(&mut work, rest, known)?;
-                    if work.location.is_none() {
-                        return Err("a work inside another with no pages given");
-                    }
                 }
                 _ => return Err("more italic stretches than a title and a larger work"),
             }
@@ -773,6 +820,9 @@ pub fn read(
         [] => return Err("an empty entry"),
         [Piece::Text(_)] => return Err("no italic title"),
         _ => return Err("italics in places a citation does not have them"),
+    }
+    if let Some(note) = note {
+        work.notes = Some(Prose::new(&note).map_err(|_| "a note that is too long or odd")?);
     }
     work.check()
         .map_err(|_| "the same person credited twice in one role")?;

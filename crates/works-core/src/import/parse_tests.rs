@@ -321,16 +321,94 @@ fn a_film_in_a_section_of_films() {
         cite(&read.work, Style::Mla7).marked(),
         "*Low Tide*. Dir. Ben Reyes. Perf. Ada Okafor and Cy Lund. Harbor Pictures, 2010. DVD."
     );
-    // A printed book gives a place; without one it is left unread.
-    assert!(
-        super::parse::read(
-            &paragraph("Reyes, Ben. *Low Tide*. Harbor, 2010. Print."),
-            None,
-            None,
-            &Known::new()
-        )
-        .is_err()
+}
+
+#[test]
+fn a_book_that_gives_no_place_is_read_as_having_none() {
+    assert_eq!(
+        round("Reyes, Ben. *Low Tide*. Harbor UP, 2010. Print."),
+        "Reyes, Ben. *Low Tide*. N.p.: Harbor UP, 2010. Print."
     );
+    // A place and a publisher with a comma where the colon should be
+    // could be either, so it is left for the owner.
+    assert!(
+        refused("Reyes, Ben. *Low Tide*. Boston, Harbor, 2010. Print.").contains("run together")
+    );
+    // A year alone is the year it came out.
+    let read = read_one("Reyes, Ben. *Low Tide*. 2016. TS.");
+    assert_eq!(read.work.publication_date.unwrap().to_string(), "2016");
+    assert_eq!(read.work.original_publication, None);
+    assert_eq!(read.work.medium.unwrap().as_str(), "TS");
+    assert_eq!(
+        round("Reyes, Ben. *Low Tide*. N.p.: n.p., n.d. N. pag. Print."),
+        "Reyes, Ben. *Low Tide*. N.p.: n.p., n.d. Print."
+    );
+}
+
+#[test]
+fn brackets_that_are_a_note_and_brackets_that_are_not() {
+    // A note with a title and brackets of its own inside it, standing
+    // where the first year would.
+    let read = read_one(
+        "Okafor, Ada (w), Ben Reyes (a). *Harbor Nights: Book One*. (Collects issues #1-6 of the comic *Harbor Nights* (1997-98)) Boston: Harbor, 2009. Print.",
+    );
+    assert_eq!(
+        read.work.notes.unwrap().as_str(),
+        "Collects issues #1-6 of the comic *Harbor Nights* (1997-98)"
+    );
+    assert_eq!(read.work.publication_city.unwrap().as_str(), "Boston");
+    // After an edition, with a full stop of its own inside.
+    let read = read_one(
+        "Okafor, Ada (w & a). *Tide*. Deluxe ed. (This volume collects issues 1-6 of *Tide* published 1983-4.) Boston: Harbor, 2014. Print.",
+    );
+    assert_eq!(read.work.edition_statement.unwrap().as_str(), "Deluxe ed.");
+    assert!(
+        read.work
+            .notes
+            .unwrap()
+            .as_str()
+            .starts_with("This volume collects")
+    );
+    // At the very end.
+    let read = read_one(
+        "Okafor, Ada. *Tide*. Boston: Harbor, 2014. Print. (First printed in a book of photographs.)",
+    );
+    assert!(read.work.notes.is_some());
+    assert_eq!(read.work.series, None);
+    // Brackets set against a word are part of the word.
+    assert_eq!(
+        round("Varga, Ilse. *Foams*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."),
+        "Varga, Ilse. *Foams*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."
+    );
+    assert!(refused("Okafor, Ada. *Tide*. (One note of some length.) Boston: Harbor, 2014. Print. (And a second note.)").contains("more than one note"));
+    assert!(
+        refused("Okafor, Ada. *Tide*. (A note never closed. Boston: Harbor, 2014. Print.")
+            .contains("never closed")
+    );
+}
+
+#[test]
+fn initials_run_together_stay_with_their_name() {
+    assert_eq!(
+        round("Varga, Ilse. *The Self*. 1957. Trans. R.F.C. Hale. Boston: Harbor, 2006. Print."),
+        "Varga, Ilse. *The Self*. 1957. Trans. R.F.C. Hale. Boston: Harbor, 2006. Print."
+    );
+    assert_eq!(
+        round("Hale, S.E. *Outside*. 1967. Boston: Harbor, 2017. Print."),
+        "Hale, S.E. *Outside*. 1967. Boston: Harbor, 2017. Print."
+    );
+}
+
+#[test]
+fn a_work_inside_a_larger_one_may_give_no_pages() {
+    let read = read_one(
+        "Okafor, Ada (w & a). *The Return*. 1986. *The Harbor Saga Deluxe Edition*. Boston: Harbor, 2015. Print.",
+    );
+    assert_eq!(
+        read.work.container_title.unwrap().as_str(),
+        "The Harbor Saga Deluxe Edition"
+    );
+    assert_eq!(read.work.location, None);
 }
 
 #[test]
@@ -370,7 +448,7 @@ fn whatever_is_not_plainly_read_is_left_unread() {
         ),
         (
             "Okafor, Ada. *The Salt Road*. (short). Boston: Harbor, 2019. Print.",
-            "brackets that are not a note",
+            "none of the kinds",
         ),
         (
             "Okafor, Ada. *One*. *Two*. *Three*. Boston: Harbor, 2019. Print.",
@@ -379,10 +457,6 @@ fn whatever_is_not_plainly_read_is_left_unread() {
         (
             "Okafor, Ada. \"On Fog.\" *Voices*. Boston: Harbor, 2019. 4-5. Print.",
             "straight quotation marks",
-        ),
-        (
-            "Okafor, Ada. *The Salt Road*. Ed. Cy Lund (the younger one, of Boston). Boston: Harbor, 2019. Print.",
-            "note",
         ),
     ] {
         let said = refused(entry);
