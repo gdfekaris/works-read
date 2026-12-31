@@ -22,9 +22,11 @@ mod migrate;
 mod records;
 #[cfg(test)]
 pub(crate) mod records_tests;
+mod usage;
 
 pub use backup::BackupOutcome;
 pub use datafile::{DataFile, DataFileProblem, Imported};
+pub use usage::{MonthSpending, Reserved};
 
 /// Marks a SQLite file as a works-read reading list ("WKRD"), so the
 /// app never touches a database that belongs to something else.
@@ -513,6 +515,7 @@ pub(crate) mod tests {
             ("backup.rs", include_str!("backup.rs")),
             ("records.rs", include_str!("records.rs")),
             ("datafile.rs", include_str!("datafile.rs")),
+            ("usage.rs", include_str!("usage.rs")),
         ];
         // Each is a `&'static str` parameter or constant where it is used.
         const FIXED_NAMES: &[&str] = &["sql", "count", "migration.sql"];

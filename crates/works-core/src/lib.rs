@@ -16,6 +16,7 @@ pub mod log;
 pub mod mla;
 pub mod model;
 pub mod paths;
+pub mod spend;
 pub mod storage;
 pub mod text;
 
@@ -29,7 +30,10 @@ pub use model::{
     Person, PersonId, PersonName, Reading, ReadingDetails, ReadingId, Verbatim, Work, WorkDetails,
     WorkId,
 };
-pub use storage::{BackupOutcome, DataFile, DataFileProblem, Database, Imported};
+pub use spend::{Micros, Price, Task, Usage};
+pub use storage::{
+    BackupOutcome, DataFile, DataFileProblem, Database, Imported, MonthSpending, Reserved,
+};
 pub use text::{Invalid, Line, Prose, Why};
 
 /// The app's version, as shown to the owner.

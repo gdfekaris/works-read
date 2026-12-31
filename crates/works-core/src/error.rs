@@ -50,6 +50,14 @@ pub enum Error {
     /// The file's tables, indexes, or triggers are not the ones the app
     /// makes, so something else has changed it.
     UnexpectedSchema,
+    /// A request to the model was not sent, because with it the month's
+    /// spending could pass the owner's ceiling.
+    OverCeiling {
+        spent: crate::spend::Micros,
+        ceiling: crate::spend::Micros,
+    },
+    /// The monthly ceiling asked for is above the highest allowed.
+    CeilingTooHigh,
 }
 
 impl Error {
@@ -88,6 +96,10 @@ impl Error {
                 Some("Choose another name, or file the works under the existing category.")
             }
             Self::BadStoredValue { .. } => Some("Restore the newest file from the backups folder."),
+            Self::OverCeiling { .. } => {
+                Some("Raise the monthly ceiling, or add the entry by typing it.")
+            }
+            Self::CeilingTooHigh => Some("Choose a ceiling of 1,000 dollars or less."),
             Self::Database(_)
             | Self::NotOurs
             | Self::Invalid(_)
@@ -158,6 +170,11 @@ impl fmt::Display for Error {
             Self::UnexpectedSchema => f.write_str(
                 "The reading list's file has been changed by something other than works-read, so the app will not open it.",
             ),
+            Self::OverCeiling { spent, ceiling } => write!(
+                f,
+                "Nothing was sent: this month's requests have cost up to {spent}, and one more could pass your ceiling of {ceiling}."
+            ),
+            Self::CeilingTooHigh => f.write_str("That ceiling is higher than the app allows."),
         }
     }
 }
@@ -181,6 +198,8 @@ impl std::error::Error for Error {
             | Self::NameTaken
             | Self::BadStoredValue { .. }
             | Self::NewerDatabase { .. }
+            | Self::OverCeiling { .. }
+            | Self::CeilingTooHigh
             | Self::UnexpectedSchema => None,
         }
     }
