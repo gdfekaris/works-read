@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use adw::prelude::*;
@@ -24,6 +26,7 @@ use crate::form::{FormView, Purpose};
 use crate::key_page::{self, Held};
 use crate::list::{List, Row};
 use crate::pages;
+use crate::trial::{self, Answer, Asked, Stopped};
 
 /// Which of the limits the app puts on itself at startup the kernel
 /// enforces. The Flatpak sandbox holds either way; these are a second
@@ -143,6 +146,21 @@ pub enum Msg {
     SetCeiling(u32),
     /// Time has passed: forget the key if it has gone unused.
     Tick,
+    /// The model for reading photos, one of the app's list.
+    SetModel(&'static str),
+    /// Send a few words to see that the key works.
+    KeyTest,
+    KeyTested(
+        works_core::Reserved,
+        Result<Vec<(String, works_core::Usage)>, works_core::intake::ExtractError>,
+    ),
+    /// Ask for the photos of one book to try the models on.
+    TrialChoose,
+    TrialChosen(Vec<PathBuf>),
+    TrialDone(Result<Vec<Answer>, Stopped>),
+    /// Stop waiting for the models.
+    TrialStop,
+    TrialCopy,
     /// What to write was chosen; ask where.
     ExportChosen(Choice),
     /// Where to write was chosen.
@@ -168,6 +186,8 @@ pub enum Page {
     Export,
     /// The API key and the month's spending.
     Key,
+    /// The models at work on photos, then what each read.
+    Trial,
 }
 
 /// What each choice of grouping and order is called in the menus, in
@@ -222,6 +242,10 @@ pub struct App {
     key_file: Option<PathBuf>,
     /// The key is being locked or unlocked on another thread.
     key_busy: bool,
+    /// Set to stop the request to the model that is under way.
+    cancel: Arc<AtomicBool>,
+    /// What the models last read, as text, for copying.
+    trial_report: String,
 }
 
 /// The form on screen and what it is for.
@@ -425,9 +449,18 @@ impl App {
                     .collect();
                 Ok(export_page::page(&years, sender))
             }
-            Page::Key => db
-                .month_spending(now())
-                .map(|month| key_page::page(self.held(), Some(&month), self.key_busy, sender)),
+            Page::Key => db.month_spending(now()).and_then(|month| {
+                let model = db.model()?;
+                Ok(key_page::page(
+                    self.held(),
+                    Some(&month),
+                    model,
+                    self.key_busy,
+                    sender,
+                ))
+            }),
+            // Built where the trial starts and ends, not from here.
+            Page::Trial => return,
         };
         match built {
             Ok(widget) => {
@@ -454,6 +487,27 @@ impl App {
         } else {
             Held::Nothing
         }
+    }
+
+    /// Puts a page made elsewhere in the entry's pane.
+    fn show_built(&mut self, page: Page, widget: &gtk::Widget) {
+        self.form = None;
+        self.page = Some(page);
+        self.entry_page.set_child(Some(widget));
+        self.entry_buttons.set_visible(false);
+        self.form_buttons.set_visible(false);
+        self.done_button.set_visible(true);
+        self.split.set_show_content(true);
+    }
+
+    /// The key, if the app holds one, for a request about to be made.
+    /// Says what to do when there is none.
+    fn key_for_request(&mut self) -> Option<ApiKey> {
+        let key = self.session.key(Instant::now()).cloned();
+        if key.is_none() {
+            self.say("Unlock or enter the API key first.");
+        }
+        key
     }
 
     /// Draws the key page again if it is the one showing.
@@ -1092,6 +1146,8 @@ impl SimpleComponent for App {
             session: Session::locked(key_saved, Instant::now()),
             key_file,
             key_busy: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            trial_report: String::new(),
         };
         // The key is forgotten after a quarter of an hour without use;
         // looking twice a minute is often enough.
@@ -1267,6 +1323,186 @@ impl SimpleComponent for App {
                 if let Err(problem) = db.set_spending_ceiling(cents) {
                     self.problem(&problem);
                 }
+            }
+            Msg::SetModel(model) => {
+                let Some(db) = &self.db else { return };
+                if let Err(problem) = db.set_model(model) {
+                    self.problem(&problem);
+                }
+            }
+            Msg::KeyTest => {
+                let Some(key) = self.key_for_request() else {
+                    return;
+                };
+                let Some(db) = &self.db else { return };
+                let reserved = db.model().and_then(|model| {
+                    let most = works_net::extract::most_for_test();
+                    let reserved = db.reserve_call(now(), works_core::Task::Test, model, most)?;
+                    Ok((model, reserved))
+                });
+                let (model, reserved) = match reserved {
+                    Ok(reserved) => reserved,
+                    Err(problem) => return self.problem(&problem),
+                };
+                self.say("Asking the model…");
+                self.cancel = Arc::new(AtomicBool::new(false));
+                let cancel = self.cancel.clone();
+                let sender = sender.clone();
+                glib::spawn_future_local(async move {
+                    let done =
+                        gtk::gio::spawn_blocking(move || trial::test(&key, model, &cancel)).await;
+                    let outcome = done.unwrap_or_else(|_| {
+                        Err(works_core::intake::ExtractError::Lost(
+                            "the work stopped unexpectedly".to_owned(),
+                        ))
+                    });
+                    sender.input(Msg::KeyTested(reserved, outcome));
+                });
+            }
+            Msg::KeyTested(reserved, outcome) => {
+                let Some(db) = &self.db else { return };
+                let cost =
+                    works_core::intake::account(db, reserved, &outcome, |used| used.as_slice());
+                match (outcome, cost) {
+                    (_, Err(problem)) => self.problem(&problem),
+                    (Ok(_), Ok(Some(cost))) => {
+                        self.say(&format!("The key works. That cost {cost}."));
+                    }
+                    (Ok(_), Ok(None)) => self.say("The key works."),
+                    (Err(why), Ok(_)) => self.say(&why.to_string().replace("photos", "words")),
+                }
+                self.refresh_key_page(&sender);
+            }
+            Msg::TrialChoose => {
+                if self.key_for_request().is_none() {
+                    return;
+                }
+                let photos = gtk::FileFilter::new();
+                photos.set_name(Some("Photos (JPEG, PNG, WebP)"));
+                for kind in ["image/jpeg", "image/png", "image/webp"] {
+                    photos.add_mime_type(kind);
+                }
+                let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+                filters.append(&photos);
+                let dialog = gtk::FileDialog::builder()
+                    .title("Choose the Photos of One Book")
+                    .filters(&filters)
+                    .build();
+                let sender = sender.clone();
+                dialog.open_multiple(
+                    Some(&self.window),
+                    None::<&gtk::gio::Cancellable>,
+                    move |chosen| {
+                        // Closing the dialog without choosing is not a
+                        // problem to report.
+                        let Ok(files) = chosen else { return };
+                        let paths: Vec<PathBuf> = files
+                            .iter::<gtk::gio::File>()
+                            .filter_map(Result::ok)
+                            .filter_map(|file| file.path())
+                            .collect();
+                        sender.input(Msg::TrialChosen(paths));
+                    },
+                );
+            }
+            Msg::TrialChosen(paths) => {
+                let count = paths.len();
+                if count == 0 || count > works_core::intake::MAX_PHOTOS {
+                    return self.say(&format!(
+                        "Choose between 1 and {} photos of one book.",
+                        works_core::intake::MAX_PHOTOS
+                    ));
+                }
+                let Some(key) = self.key_for_request() else {
+                    return;
+                };
+                let Some(db) = &self.db else { return };
+                // Leave is asked for all three before anything is sent,
+                // so the ceiling stops the whole trial or none of it.
+                let most = works_net::extract::most(count);
+                let mut asked = Vec::new();
+                let mut refused = None;
+                for (model, _) in works_core::MODELS {
+                    match db.reserve_call(now(), works_core::Task::Compare, model, most) {
+                        Ok(reserved) => asked.push(Asked { reserved, model }),
+                        Err(problem) => {
+                            refused = Some(problem);
+                            break;
+                        }
+                    }
+                }
+                if let Some(problem) = refused {
+                    for Asked { reserved, .. } in asked {
+                        let _ = db.release_call(reserved);
+                    }
+                    return self.problem(&problem);
+                }
+                self.cancel = Arc::new(AtomicBool::new(false));
+                let cancel = self.cancel.clone();
+                let page = trial::working(count, &sender);
+                self.show_built(Page::Trial, &page);
+                let sender = sender.clone();
+                glib::spawn_future_local(async move {
+                    let done =
+                        gtk::gio::spawn_blocking(move || trial::ask(&key, &paths, asked, &cancel))
+                            .await;
+                    // A worker that fell over took its reservations with
+                    // it; they stay counted at their most.
+                    sender.input(Msg::TrialDone(done.unwrap_or_else(|_| {
+                        Err(Stopped {
+                            why: "the work stopped unexpectedly".to_owned(),
+                            asked: Vec::new(),
+                        })
+                    })));
+                });
+            }
+            Msg::TrialDone(done) => {
+                let Some(db) = &self.db else { return };
+                let sections = match done {
+                    Err(Stopped { why, asked }) => {
+                        for Asked { reserved, .. } in asked {
+                            let _ = db.release_call(reserved);
+                        }
+                        vec![("Nothing was sent".to_owned(), vec![why])]
+                    }
+                    Ok(answers) => {
+                        let mut sections = Vec::new();
+                        for answer in answers {
+                            let Answer {
+                                reserved,
+                                outcome,
+                                model,
+                                seconds,
+                            } = answer;
+                            let cost =
+                                works_core::intake::account(db, reserved, &outcome, |extraction| {
+                                    extraction.attempts.as_slice()
+                                });
+                            sections.push(match cost {
+                                Ok(cost) => trial::section(model, seconds, &outcome, cost),
+                                Err(problem) => (model.to_owned(), vec![explain(&problem)]),
+                            });
+                        }
+                        sections
+                    }
+                };
+                self.trial_report = sections
+                    .iter()
+                    .map(|(heading, body)| format!("{heading}\n{}", body.join("\n")))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                // Shown even if the owner has gone to another page: the
+                // answers were paid for.
+                let page = trial::report(&sections, &sender);
+                self.show_built(Page::Trial, &page);
+            }
+            Msg::TrialStop => {
+                self.cancel.store(true, Ordering::Relaxed);
+                self.say("Stopping after the request under way.");
+            }
+            Msg::TrialCopy => {
+                self.window.clipboard().set_text(&self.trial_report);
+                self.say("Copied.");
             }
             Msg::Tick => {
                 if self.session.lock_if_idle(Instant::now()) {

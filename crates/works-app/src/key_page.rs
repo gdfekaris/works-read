@@ -7,7 +7,7 @@
 
 use adw::prelude::*;
 use relm4::ComponentSender;
-use works_core::MonthSpending;
+use works_core::{MODELS, MonthSpending};
 use works_keys::{ApiKey, MIN_PASSPHRASE_CHARS, Passphrase};
 
 use crate::app::{App, Msg};
@@ -153,6 +153,47 @@ fn unlock(sender: &ComponentSender<App>) -> adw::PreferencesGroup {
     group
 }
 
+/// The model that reads the photos, and the two ways to try it.
+fn model(chosen: &str, sender: &ComponentSender<App>) -> adw::PreferencesGroup {
+    let group = group(
+        "Model",
+        "The dearer models read small or awkward print more surely. Try them on photos \
+         of a book or two before choosing: the trial sends the same photos to each \
+         model and shows what each read, saving nothing.",
+    );
+    let names: Vec<&str> = MODELS.iter().map(|(_, name)| *name).collect();
+    let row = adw::ComboRow::builder()
+        .title("Model for reading photos")
+        .model(&gtk::StringList::new(&names))
+        .build();
+    let at = MODELS.iter().position(|(id, _)| *id == chosen).unwrap_or(0);
+    row.set_selected(u32::try_from(at).unwrap_or(0));
+    let s = sender.clone();
+    row.connect_selected_notify(move |row| {
+        let picked = usize::try_from(row.selected())
+            .ok()
+            .and_then(|at| MODELS.get(at));
+        if let Some((id, _)) = picked {
+            s.input(Msg::SetModel(id));
+        }
+    });
+    group.add(&row);
+    let test = button("Test the Key", &[]);
+    test.set_tooltip_text(Some(
+        "Sends a few words to the chosen model. Costs a fraction of a cent.",
+    ));
+    let s = sender.clone();
+    test.connect_clicked(move |_| s.input(Msg::KeyTest));
+    let trial = button("Try on Photos…", &[]);
+    trial.set_tooltip_text(Some(
+        "Choose the photos of one book. Each of the three models reads them.",
+    ));
+    let s = sender.clone();
+    trial.connect_clicked(move |_| s.input(Msg::TrialChoose));
+    group.add(&buttons(&[&test, &trial]));
+    group
+}
+
 /// The rows for a key in use.
 fn in_use(saved: bool, sender: &ComponentSender<App>) -> adw::PreferencesGroup {
     let group = group("API Key", "");
@@ -210,6 +251,7 @@ fn spending(month: &MonthSpending, sender: &ComponentSender<App>) -> adw::Prefer
 pub fn page(
     held: Held,
     month: Option<&MonthSpending>,
+    chosen_model: &str,
     busy: bool,
     sender: &ComponentSender<App>,
 ) -> gtk::Widget {
@@ -240,6 +282,9 @@ pub fn page(
             Held::Locked => unlock(sender),
             Held::Unlocked { saved } => in_use(saved, sender),
         });
+        if matches!(held, Held::Unlocked { .. }) {
+            column.append(&model(chosen_model, sender));
+        }
     }
     if let Some(month) = month {
         column.append(&spending(month, sender));

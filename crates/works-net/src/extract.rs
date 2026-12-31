@@ -20,6 +20,31 @@ const MAX_ANSWER_TOKENS: u32 = 8_000;
 const MAX_TEST_TOKENS: u32 = 2_000;
 const TEST_REQUEST: &str = "Reply with the single word: ready";
 
+/// The most a request to read this many photos can use, for the
+/// spending ceiling, before anything is sent.
+pub fn most(photos: usize) -> Usage {
+    MessageRequest {
+        model: String::new(),
+        max_tokens: MAX_ANSWER_TOKENS,
+        system: INSTRUCTIONS.to_owned(),
+        // Only the number of photos matters to the count.
+        photos: vec![Vec::new(); photos.min(MAX_PHOTOS)],
+        text: REQUEST.to_owned(),
+        schema: Some(schema()),
+        effort: Effort::Medium,
+    }
+    .most()
+}
+
+/// The most the test of the key can use.
+pub fn most_for_test() -> Usage {
+    Usage {
+        input_tokens: 1_000 + u64::try_from(TEST_REQUEST.len()).unwrap_or(u64::MAX),
+        output_tokens: u64::from(MAX_TEST_TOKENS),
+        ..Usage::default()
+    }
+}
+
 /// Sorts a failure of the connection by what it means for the bill.
 fn failed(error: NetError) -> ExtractError {
     let why = error.to_string();
@@ -310,6 +335,10 @@ mod tests {
         assert!(one.input_tokens > 4_784 + 3_000);
         let (_, test) = reader.most_for_test();
         assert!(test.input_tokens < 1_200 && test.output_tokens == 2_000);
+        // The same figures without a key in hand, for reserving.
+        assert_eq!(most(3), three);
+        assert_eq!(most(100), reader.most(MAX_PHOTOS).1);
+        assert_eq!(most_for_test(), test);
     }
 
     #[test]

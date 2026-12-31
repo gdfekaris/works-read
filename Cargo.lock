@@ -1785,6 +1785,8 @@ dependencies = [
  "relm4",
  "works-core",
  "works-keys",
+ "works-media",
+ "works-net",
  "works-sandbox",
 ]
 

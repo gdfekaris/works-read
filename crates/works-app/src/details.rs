@@ -50,7 +50,7 @@ fn name(name: &PersonName) -> String {
 }
 
 /// What a role is called beside a name.
-fn role_word(role: Role) -> &'static str {
+pub fn role_word(role: Role) -> &'static str {
     match role {
         Role::Author => "Author",
         Role::Editor => "Editor",

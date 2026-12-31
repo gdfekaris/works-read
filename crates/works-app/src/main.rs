@@ -13,6 +13,7 @@ mod pages;
 mod pdf;
 #[cfg(feature = "preview")]
 mod preview;
+mod trial;
 
 use std::path::Path;
 use std::time::SystemTime;
