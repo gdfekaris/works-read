@@ -4,11 +4,19 @@
 
 #![forbid(unsafe_code)]
 
+pub mod date;
 pub mod error;
+pub mod isbn;
+pub mod kinds;
 pub mod log;
 pub mod paths;
+pub mod text;
 
+pub use date::{Date, Timestamp, Year};
 pub use error::Error;
+pub use isbn::Isbn13;
+pub use kinds::{AttributeSource, Format, LegacyStatus, Rating, Role, WorkType};
+pub use text::{Invalid, Line, Prose, Why};
 
 /// The app's version, as shown to the owner.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
