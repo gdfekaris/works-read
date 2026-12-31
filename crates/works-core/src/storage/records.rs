@@ -470,6 +470,32 @@ fn set_deleted(
     }
 }
 
+fn insert_legacy(conn: &Connection, details: &LegacyDetails) -> Result<i64, Error> {
+    details.check()?;
+    let runs = serde_json::to_string(&details.italic_runs).map_err(|_| Error::BadStoredValue {
+        column: "italic_runs",
+    })?;
+    conn.execute(
+        "INSERT INTO legacy_entry (uuid, source_file, source_hash, position, year_read,
+                                   original_text, italic_runs, status, skip_reason,
+                                   reading_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            Uid::random().to_string(),
+            details.source_file.as_str(),
+            details.source_hash.as_str(),
+            details.position,
+            details.year_read.map(Year::get),
+            details.original_text.as_str(),
+            runs,
+            details.status.as_str(),
+            details.skip_reason.as_ref().map(Line::as_str),
+            details.reading.map(|reading| reading.0)
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
 impl Database {
     /// Adds a work together with the first reading of it: one new line
     /// on the list.
@@ -763,32 +789,58 @@ impl Database {
         Ok(gone)
     }
 
+    /// Writes everything an import of a document worked out: its
+    /// works, their readings, and every paragraph of the document as
+    /// it stood. All of it or, if anything is refused, none of it. A
+    /// document already imported is refused.
+    pub fn import_document(&self, plan: &crate::import::Plan, now: Timestamp) -> Result<(), Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        let already: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM legacy_entry WHERE source_hash = ?1",
+            [plan.source_hash.as_str()],
+            |row| row.get(0),
+        )?;
+        if already {
+            return Err(Error::AlreadyImported);
+        }
+        // The row each planned reading was given, by work and reading.
+        let mut readings: Vec<Vec<i64>> = Vec::with_capacity(plan.works.len());
+        for work in &plan.works {
+            let id = insert_work(&tx, &work.details, now)?;
+            let mut rows = Vec::with_capacity(work.readings.len());
+            for reading in &work.readings {
+                rows.push(insert_reading(&tx, id, reading, now)?);
+            }
+            readings.push(rows);
+        }
+        for (position, paragraph) in (0u32..).zip(&plan.paragraphs) {
+            let reading = paragraph
+                .reading
+                .and_then(|(work, reading)| readings.get(work)?.get(reading).copied());
+            let details = LegacyDetails {
+                source_file: plan.source_file.clone(),
+                source_hash: plan.source_hash.clone(),
+                position,
+                year_read: paragraph.year,
+                original_text: paragraph.text.clone(),
+                italic_runs: paragraph.italic_runs.clone(),
+                status: paragraph.status,
+                skip_reason: paragraph
+                    .reason
+                    .map(Line::new)
+                    .transpose()
+                    .map_err(|why| crate::Invalid::new("reason", why))?,
+                reading: reading.map(ReadingId),
+            };
+            insert_legacy(&tx, &details)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Keeps one entry of the old document exactly as found.
     pub fn add_legacy_entry(&self, details: &LegacyDetails) -> Result<LegacyId, Error> {
-        details.check()?;
-        let runs =
-            serde_json::to_string(&details.italic_runs).map_err(|_| Error::BadStoredValue {
-                column: "italic_runs",
-            })?;
-        self.conn.execute(
-            "INSERT INTO legacy_entry (uuid, source_file, source_hash, position, year_read,
-                                       original_text, italic_runs, status, skip_reason,
-                                       reading_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                Uid::random().to_string(),
-                details.source_file.as_str(),
-                details.source_hash.as_str(),
-                details.position,
-                details.year_read.map(Year::get),
-                details.original_text.as_str(),
-                runs,
-                details.status.as_str(),
-                details.skip_reason.as_ref().map(Line::as_str),
-                details.reading.map(|reading| reading.0)
-            ],
-        )?;
-        Ok(LegacyId(self.conn.last_insert_rowid()))
+        insert_legacy(&self.conn, details).map(LegacyId)
     }
 
     /// Every entry of the old document, in its order.

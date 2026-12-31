@@ -36,6 +36,8 @@ pub enum Error {
     /// A stored value is one the app would never have written, so the
     /// file was changed by something else. Names the column.
     BadStoredValue { column: &'static str },
+    /// The document has been imported into this reading list before.
+    AlreadyImported,
     /// A document to import was refused. Nothing was changed.
     Document(crate::import::odt::DocumentProblem),
     /// A data file was refused. Nothing was changed.
@@ -88,6 +90,7 @@ impl Error {
             | Self::NotOurs
             | Self::Invalid(_)
             | Self::NotFound(_)
+            | Self::AlreadyImported
             | Self::Document(_)
             | Self::DataFile(_) => None,
         }
@@ -135,6 +138,9 @@ impl fmt::Display for Error {
             Self::Invalid(refused) => refused.fmt(f),
             Self::DataFile(problem) => problem.fmt(f),
             Self::Document(problem) => problem.fmt(f),
+            Self::AlreadyImported => {
+                f.write_str("That document has already been imported into this reading list.")
+            }
             Self::NotFound(what) => write!(f, "That {what} is no longer on the reading list."),
             Self::InTrash => f.write_str("That work is in the trash."),
             Self::NameTaken => f.write_str("Another category already has that name."),
@@ -165,6 +171,7 @@ impl std::error::Error for Error {
             | Self::NotFound(_)
             | Self::DataFile(_)
             | Self::Document(_)
+            | Self::AlreadyImported
             | Self::InTrash
             | Self::NameTaken
             | Self::BadStoredValue { .. }
