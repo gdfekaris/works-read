@@ -113,6 +113,9 @@ impl Make {
     pub(crate) fn first_published(self, year: i64) -> Self {
         self.with(|w| w.original_publication = Some(year.to_string().parse().unwrap()))
     }
+    pub(crate) fn first_published_in(self, years: &str) -> Self {
+        self.with(|w| w.original_publication = Some(years.parse().unwrap()))
+    }
     pub(crate) fn accessed(self, text: &str) -> Self {
         self.with(|w| w.accessed_on = Some(text.parse().unwrap()))
     }
@@ -146,8 +149,8 @@ impl Make {
 /// are numbered from memory of the handbook.
 pub(crate) const SECTIONS_CHECKED: &[&str] = &[
     "5.3.3", "5.3.4", "5.3.5", "5.4.2", "5.4.5", "5.4.6", "5.5.2", "5.5.3", "5.5.4", "5.5.5",
-    "5.5.6", "5.5.9", "5.5.11", "5.5.14", "5.5.23", "5.6.2", "5.7.1", "5.7.2", "5.7.3", "5.7.4",
-    "5.7.18",
+    "5.5.6", "5.5.9", "5.5.11", "5.5.12", "5.5.14", "5.5.23", "5.6.2", "5.7.1", "5.7.2", "5.7.3",
+    "5.7.4", "5.7.18",
 ];
 
 /// Cases whose form no guide showed, whatever their section: they
@@ -157,6 +160,11 @@ pub(crate) const FORMS_UNCHECKED: &[&str] = &[
     "A title that is a question",
     "A title that ends in an exclamation mark, with a subtitle",
     "A title that ends in a full stop",
+    "A comic with a colorist and a letterer",
+    "A comic by one person",
+    "A comic whose writer also drew it, with others",
+    "A comic first published in parts, pencilled and inked",
+    "A novel inside a collected volume",
     "An illustrator",
     "An introduction by someone else",
     "Nothing known of its publication",
@@ -191,7 +199,10 @@ fn case(name: &'static str, section: &'static str, work: Make, expected: &'stati
 
 /// Every golden case, grouped as the handbook groups its rules.
 pub(crate) fn all() -> Vec<Case> {
-    use Role::{Director, Editor, Illustrator, Introduction, Narrator, Performer, Translator};
+    use Role::{
+        Artist, Colorist, Director, Editor, Illustrator, Inker, Introduction, Letterer, Narrator,
+        Penciller, Performer, Translator, Writer,
+    };
     use WorkType::{
         Article, Essay, Film, Other, Performance, Poem, Recording, Story, Television, Web,
     };
@@ -522,6 +533,65 @@ pub(crate) fn all() -> Vec<Case> {
                 .author("Reyes, Ben")
                 .series("Coastal Lives 12"),
             "Reyes, Ben. *Low Tide*. Boston: Harbor, 2019. Print. Coastal Lives 12.",
+        ),
+        // Comics, and a book inside a larger volume.
+        case(
+            "A comic by a writer and an artist",
+            "5.5.12",
+            book("Harbor Nights")
+                .by(Writer, "Okafor, Ada")
+                .by(Artist, "Reyes, Ben"),
+            "Okafor, Ada, writer. *Harbor Nights*. Art by Ben Reyes. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A comic with a colorist and a letterer",
+            "5.5.12",
+            book("Harbor Nights")
+                .by(Writer, "Okafor, Ada")
+                .by(Artist, "Reyes, Ben")
+                .by(Colorist, "Lund, Cy")
+                .by(Letterer, "Abbot, Di"),
+            "Okafor, Ada, writer. *Harbor Nights*. Art by Ben Reyes. Colors by Cy Lund. Letters by Di Abbot. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A comic by one person",
+            "5.5.12",
+            book("Harbor Nights")
+                .by(Writer, "Okafor, Ada")
+                .by(Artist, "Okafor, Ada"),
+            "Okafor, Ada. *Harbor Nights*. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A comic whose writer also drew it, with others",
+            "5.5.12",
+            book("Harbor Nights")
+                .by(Writer, "Okafor, Ada")
+                .by(Artist, "Okafor, Ada")
+                .by(Writer, "Reyes, Ben")
+                .by(Colorist, "Lund, Cy"),
+            "Okafor, Ada, writer and artist. *Harbor Nights*. Written by Ben Reyes. Colors by Cy Lund. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A comic first published in parts, pencilled and inked",
+            "5.5.12",
+            book("Harbor Nights")
+                .by(Writer, "Okafor, Ada")
+                .by(Penciller, "Reyes, Ben")
+                .by(Inker, "Lund, Cy")
+                .first_published_in("1964-66"),
+            "Okafor, Ada, writer. *Harbor Nights*. 1964-66. Pencils by Ben Reyes. Inks by Cy Lund. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A novel inside a collected volume",
+            "5.5.6",
+            book("Three Winters")
+                .author("Varga, Ilse")
+                .first_published(1972)
+                .within("Collected Novels")
+                .by(Editor, "Lund, Cy")
+                .at("245-326")
+                .series("Harbor Library 187"),
+            "Varga, Ilse. *Three Winters*. 1972. *Collected Novels*. Ed. Cy Lund. Boston: Harbor, 2019. 245-326. Print. Harbor Library 187.",
         ),
         // The form it was read in.
         case(

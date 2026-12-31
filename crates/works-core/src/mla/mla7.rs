@@ -159,12 +159,69 @@ pub(super) struct Filed<'a> {
     /// and so are marked as editors and not credited again after the
     /// title.
     pub as_editors: bool,
+    /// What the first of them did on a comic, when the entry is filed
+    /// under one of its makers: "writer", "writer and artist".
+    pub made: Option<String>,
+}
+
+/// The roles of a comic's makers, each with the word for the person
+/// and the words that credit the work.
+const MAKERS: &[(Role, &str, &str)] = &[
+    (Role::Writer, "writer", "Written by"),
+    (Role::Artist, "artist", "Art by"),
+    (Role::Penciller, "penciller", "Pencils by"),
+    (Role::Inker, "inker", "Inks by"),
+    (Role::Colorist, "colorist", "Colors by"),
+    (Role::Letterer, "letterer", "Letters by"),
+];
+
+/// The person a comic is filed under: whoever is credited first among
+/// its makers, as the entry gives them (5.5.12).
+fn first_maker(work: &WorkDetails) -> Option<&PersonName> {
+    work.contributors
+        .iter()
+        .find(|c| MAKERS.iter().any(|(role, _, _)| *role == c.role))
+        .map(|c| &c.name)
+}
+
+/// What one person did on a comic, in words: "writer and artist".
+fn made_by(work: &WorkDetails, person: &PersonName) -> String {
+    let did: Vec<String> = MAKERS
+        .iter()
+        .filter(|(role, _, _)| {
+            work.contributors
+                .iter()
+                .any(|c| c.role == *role && &c.name == person)
+        })
+        .map(|(_, word, _)| (*word).to_owned())
+        .collect();
+    names::series(&did)
+}
+
+/// The credits of a comic's other makers, after its title: "Art by
+/// Dean Haspiel." (5.5.12). The person the entry is filed under has
+/// already been named with what they did.
+fn makers(entry: &mut Entry, work: &WorkDetails) {
+    if !people(work, Role::Author).is_empty() {
+        return;
+    }
+    let Some(first) = first_maker(work) else {
+        return;
+    };
+    for (role, _, by) in MAKERS {
+        let others: Vec<&PersonName> = people(work, *role)
+            .into_iter()
+            .filter(|person| *person != first)
+            .collect();
+        entry.optional(credit(by, &others));
+    }
 }
 
 /// The people an entry opens with (5.5.2, 5.5.4): its authors, or for
-/// a book with no author its editors (5.5.3). With neither, and for a
-/// film or a performance always, the entry opens with its title
-/// (5.5.9).
+/// a book with no author its editors (5.5.3), or for a comic the
+/// first of its makers (5.5.12). With none of these, and for a film,
+/// a performance, or a broadcast always, the entry opens with its
+/// title (5.5.9).
 pub(super) fn filed_under(work: &WorkDetails) -> Option<Filed<'_>> {
     if matches!(
         work.work_type,
@@ -177,6 +234,20 @@ pub(super) fn filed_under(work: &WorkDetails) -> Option<Filed<'_>> {
         return Some(Filed {
             people: authors,
             as_editors: false,
+            made: None,
+        });
+    }
+    if let Some(first) = first_maker(work) {
+        // One person who made the whole comic is simply its author.
+        let alone = work
+            .contributors
+            .iter()
+            .filter(|c| MAKERS.iter().any(|(role, _, _)| *role == c.role))
+            .all(|c| &c.name == first);
+        return Some(Filed {
+            people: vec![first],
+            as_editors: false,
+            made: (!alone).then(|| made_by(work, first)),
         });
     }
     let editors = people(work, Role::Editor);
@@ -184,6 +255,7 @@ pub(super) fn filed_under(work: &WorkDetails) -> Option<Filed<'_>> {
         return Some(Filed {
             people: editors,
             as_editors: true,
+            made: None,
         });
     }
     None
@@ -208,6 +280,8 @@ fn lead(entry: &mut Entry, work: &WorkDetails, repeated: bool) -> bool {
             "eds."
         };
         entry.text(&format!("{who}, {mark}"));
+    } else if let Some(made) = &filed.made {
+        entry.text(&format!("{who}, {made}"));
     } else {
         entry.text(&who);
     }
@@ -333,6 +407,13 @@ fn book(work: &WorkDetails, repeated: bool) -> Citation {
         .as_ref()
         .filter(|first| Some(first.to_string()) != year(work));
     entry.optional(reissued.map(ToString::to_string));
+    // A book-length work inside a larger volume, such as a novel in a
+    // collected edition, keeps its italics, and the volume's title
+    // follows (5.5.6).
+    if let Some(volume) = &work.container_title {
+        entry.element(&italic_title(volume.as_str()));
+    }
+    makers(&mut entry, work);
     let mut roles = vec![
         Role::Translator,
         Role::Illustrator,
@@ -352,6 +433,10 @@ fn book(work: &WorkDetails, repeated: bool) -> Citation {
         entry.text(&issuer(work));
     } else {
         entry.text(&imprint(work));
+    }
+    // The pages it takes up in the larger volume.
+    if work.container_title.is_some() {
+        entry.optional(work.location.as_ref().map(ToString::to_string));
     }
     close(&mut entry, work);
     entry.out
