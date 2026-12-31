@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=works-read
+Comment=Keep a list of everything you have read
+Exec=works-read
+Icon=io.github.gdfekaris.WorksRead
+Terminal=false
+Type=Application
+Categories=Office;Database;
+Keywords=books;reading;reading list;citations;MLA;bibliography;
+StartupNotify=true

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gdfekaris.WorksRead</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>works-read</name>
+  <summary>Keep a list of everything you have read</summary>
+  <developer id="io.github.gdfekaris">
+    <name>gdfekaris</name>
+  </developer>
+
+  <description>
+    <p>
+      works-read keeps a lifetime reading list as structured records and
+      shows it as MLA citations, grouped by the year each work was
+      finished.
+    </p>
+    <p>
+      This is an early development version: it opens an empty window and
+      nothing more. The list stays on your computer.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.gdfekaris.WorksRead.desktop</launchable>
+
+  <url type="homepage">https://github.com/gdfekaris/works-read</url>
+  <url type="bugtracker">https://github.com/gdfekaris/works-read/issues</url>
+  <url type="vcs-browser">https://github.com/gdfekaris/works-read</url>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-30">
+      <description>
+        <p>The foundation: an empty window that confines itself at startup.</p>
+      </description>
+    </release>
+  </releases>
+</component>

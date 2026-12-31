@@ -1,0 +1,44 @@
+id: io.github.gdfekaris.WorksRead
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: works-read
+# The complete permission set: the network and the display. No home or
+# host filesystem access; files are reached only through the file chooser
+# portal.
+finish-args:
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: works-read
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/works-read/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo --offline build --release --locked -p works-app
+      - install -Dm755 target/release/works-read -t /app/bin/
+      - install -Dm644 data/io.github.gdfekaris.WorksRead.desktop -t /app/share/applications/
+      - install -Dm644 data/io.github.gdfekaris.WorksRead.metainfo.xml -t /app/share/metainfo/
+      - for size in 16 32 48 64 128 256 512; do install -Dm644
+        data/icons/hicolor/${size}x${size}/apps/io.github.gdfekaris.WorksRead.png
+        -t /app/share/icons/hicolor/${size}x${size}/apps/ || exit 1; done
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - .flatpak-builder
+          - _build
+          - repo
+          - docs
+          - private
+      - cargo-sources.json
