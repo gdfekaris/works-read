@@ -28,6 +28,10 @@ pub enum Why {
     NotAnIsbn,
     IsbnCheckDigit,
     IdentityFormat,
+    /// The same thing listed twice where once is all that makes sense.
+    Repeated,
+    OutsideYearRead,
+    BadRuns,
 }
 
 impl fmt::Display for Why {
@@ -44,6 +48,9 @@ impl fmt::Display for Why {
             Self::NotAnIsbn => f.write_str("is not an ISBN of 10 or 13 digits"),
             Self::IsbnCheckDigit => f.write_str("has a wrong check digit, so it was mistyped"),
             Self::IdentityFormat => f.write_str("is not a record identity"),
+            Self::Repeated => f.write_str("names the same thing twice"),
+            Self::OutsideYearRead => f.write_str("is not in the year the work was read"),
+            Self::BadRuns => f.write_str("is marked outside the text or out of order"),
         }
     }
 }

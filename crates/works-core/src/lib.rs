@@ -6,17 +6,25 @@
 
 pub mod date;
 pub mod error;
+pub mod ident;
 pub mod isbn;
 pub mod kinds;
 pub mod log;
+pub mod model;
 pub mod paths;
 pub mod storage;
 pub mod text;
 
 pub use date::{Date, Timestamp, Year};
 pub use error::Error;
+pub use ident::Uid;
 pub use isbn::Isbn13;
 pub use kinds::{AttributeSource, Format, LegacyStatus, Rating, Role, WorkType};
+pub use model::{
+    Attribute, Category, CategoryId, Contributor, Entry, LegacyDetails, LegacyEntry, LegacyId,
+    Person, PersonId, PersonName, Reading, ReadingDetails, ReadingId, Verbatim, Work, WorkDetails,
+    WorkId,
+};
 pub use storage::{BackupOutcome, Database};
 pub use text::{Invalid, Line, Prose, Why};
 
