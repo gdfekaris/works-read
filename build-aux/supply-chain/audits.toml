@@ -105,19 +105,19 @@ notes = "Safe-code refactor and an optional GNU ordering; no unsafe, no I/O."
 
 [[trusted.autocfg]]
 criteria = "safe-to-deploy"
-user-id = 539
+user-id = 539 # Josh Stone (cuviper)
 start = "2019-05-22"
 end = "2027-10-19"
 
 [[trusted.csv]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2019-04-05"
 end = "2027-10-19"
 
 [[trusted.csv-core]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2019-06-26"
 end = "2027-10-19"
 
@@ -135,7 +135,7 @@ end = "2027-10-19"
 
 [[trusted.memchr]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2019-07-07"
 end = "2027-10-19"
 
@@ -147,7 +147,7 @@ end = "2027-10-19"
 
 [[trusted.regex-syntax]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2019-03-30"
 end = "2027-10-19"
 
@@ -165,13 +165,13 @@ end = "2027-10-19"
 
 [[trusted.same-file]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2019-07-16"
 end = "2027-10-19"
 
 [[trusted.scopeguard]]
 criteria = "safe-to-deploy"
-user-id = 2915
+user-id = 2915 # Amanieu d'Antras (Amanieu)
 start = "2020-02-16"
 end = "2027-10-19"
 
@@ -201,7 +201,7 @@ end = "2027-10-19"
 
 [[trusted.serde_spanned]]
 criteria = "safe-to-deploy"
-user-id = 6743
+user-id = 6743 # Ed Page (epage)
 start = "2023-01-20"
 end = "2027-10-19"
 
@@ -225,19 +225,19 @@ end = "2027-10-19"
 
 [[trusted.toml_datetime]]
 criteria = "safe-to-deploy"
-user-id = 6743
+user-id = 6743 # Ed Page (epage)
 start = "2022-10-21"
 end = "2027-10-19"
 
 [[trusted.toml_parser]]
 criteria = "safe-to-deploy"
-user-id = 6743
+user-id = 6743 # Ed Page (epage)
 start = "2025-07-08"
 end = "2027-10-19"
 
 [[trusted.toml_writer]]
 criteria = "safe-to-deploy"
-user-id = 6743
+user-id = 6743 # Ed Page (epage)
 start = "2025-07-08"
 end = "2027-10-19"
 
@@ -249,19 +249,19 @@ end = "2027-10-19"
 
 [[trusted.walkdir]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2019-06-09"
 end = "2027-10-19"
 
 [[trusted.winapi-util]]
 criteria = "safe-to-deploy"
-user-id = 189
+user-id = 189 # Andrew Gallant (BurntSushi)
 start = "2020-01-11"
 end = "2027-10-19"
 
 [[trusted.winnow]]
 criteria = "safe-to-deploy"
-user-id = 6743
+user-id = 6743 # Ed Page (epage)
 start = "2023-02-22"
 end = "2027-10-19"
 
