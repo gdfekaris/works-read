@@ -14,6 +14,14 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// SQLite refused something for a reason the app did not foresee.
+    Database(rusqlite::Error),
+    /// The reading list is open in the app or in another command.
+    InUse,
+    /// The file is not a works-read reading list.
+    NotOurs,
+    /// SQLite's own checks found the file damaged.
+    Damaged,
 }
 
 impl Error {
@@ -36,6 +44,23 @@ impl Error {
                 ErrorKind::StorageFull => Some("Free some disk space and try again."),
                 _ => None,
             },
+            Self::InUse => {
+                Some("Close the other window or wait for the other command, then try again.")
+            }
+            Self::Damaged => Some("Restore the newest file from the backups folder."),
+            Self::Database(_) | Self::NotOurs => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode;
+        match e.sqlite_error_code() {
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Self::InUse,
+            Some(ErrorCode::NotADatabase) => Self::NotOurs,
+            Some(ErrorCode::DatabaseCorrupt) => Self::Damaged,
+            _ => Self::Database(e),
         }
     }
 }
@@ -52,6 +77,10 @@ impl fmt::Display for Error {
                 "The app could not {doing} at {}: {source}.",
                 path.display()
             ),
+            Self::Database(e) => write!(f, "The database reported a problem: {e}."),
+            Self::InUse => f.write_str("The reading list is already open somewhere else."),
+            Self::NotOurs => f.write_str("That file is not a works-read reading list."),
+            Self::Damaged => f.write_str("The reading list's file is damaged."),
         }
     }
 }
@@ -60,6 +89,8 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::File { source, .. } => Some(source),
+            Self::Database(e) => Some(e),
+            Self::InUse | Self::NotOurs | Self::Damaged => None,
         }
     }
 }
