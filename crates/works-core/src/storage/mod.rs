@@ -14,6 +14,9 @@ use migrate::{MIGRATIONS, Migration};
 
 mod backup;
 mod migrate;
+mod records;
+#[cfg(test)]
+pub(crate) mod records_tests;
 
 pub use backup::BackupOutcome;
 

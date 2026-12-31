@@ -25,6 +25,17 @@ pub enum Error {
     /// The reading list was last written by a newer version of the app.
     /// Opening it with this one could lose what the newer one added.
     NewerDatabase { found: u32, supported: u32 },
+    /// A value was refused before anything was written.
+    Invalid(crate::Invalid),
+    /// The record asked for is not there. Names the kind of record.
+    NotFound(&'static str),
+    /// The work is in the trash, so nothing can be added to it.
+    InTrash,
+    /// Another category already has that name.
+    NameTaken,
+    /// A stored value is one the app would never have written, so the
+    /// file was changed by something else. Names the column.
+    BadStoredValue { column: &'static str },
     /// A backup was written but did not pass its checks, and was
     /// discarded.
     BackupFailed,
@@ -64,8 +75,19 @@ impl Error {
                 "Restore the newest file from the backups folder, or export from a copy you trust.",
             ),
             Self::BackupFailed => Some("Check the disk for errors and free space, then try again."),
-            Self::Database(_) | Self::NotOurs => None,
+            Self::InTrash => Some("Take the work out of the trash first."),
+            Self::NameTaken => {
+                Some("Choose another name, or file the works under the existing category.")
+            }
+            Self::BadStoredValue { .. } => Some("Restore the newest file from the backups folder."),
+            Self::Database(_) | Self::NotOurs | Self::Invalid(_) | Self::NotFound(_) => None,
         }
+    }
+}
+
+impl From<crate::Invalid> for Error {
+    fn from(refused: crate::Invalid) -> Self {
+        Self::Invalid(refused)
     }
 }
 
@@ -101,6 +123,14 @@ impl fmt::Display for Error {
                 f,
                 "The reading list was written by a newer works-read (its format is version {found}; this app knows up to {supported})."
             ),
+            Self::Invalid(refused) => refused.fmt(f),
+            Self::NotFound(what) => write!(f, "That {what} is no longer on the reading list."),
+            Self::InTrash => f.write_str("That work is in the trash."),
+            Self::NameTaken => f.write_str("Another category already has that name."),
+            Self::BadStoredValue { column } => write!(
+                f,
+                "The reading list's file holds a value the app did not write (in \"{column}\")."
+            ),
             Self::BackupFailed => f.write_str(
                 "A backup of the reading list did not pass its checks, so it was not kept.",
             ),
@@ -116,10 +146,15 @@ impl std::error::Error for Error {
         match self {
             Self::File { source, .. } => Some(source),
             Self::Database(e) => Some(e),
+            Self::Invalid(refused) => Some(refused),
             Self::InUse
             | Self::NotOurs
             | Self::Damaged
             | Self::BackupFailed
+            | Self::NotFound(_)
+            | Self::InTrash
+            | Self::NameTaken
+            | Self::BadStoredValue { .. }
             | Self::NewerDatabase { .. }
             | Self::UnexpectedSchema => None,
         }
