@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use works_core::intake::Photo;
+use works_core::intake::draft::{Draft, Source};
 use works_core::library::form::{Field, PersonEntry, ReadingForm, WorkForm, fields, usual_roles};
 use works_core::{Format, Role, WorkType};
 
@@ -208,6 +210,72 @@ pub enum Purpose<'a> {
     /// Correcting an entry kept as written from the old list, whose
     /// wording there is shown above the form.
     Review { written: &'a str },
+    /// A new entry drafted from photos of a book, which are shown above
+    /// the form with what the owner should look at.
+    FromPhotos {
+        photos: &'a [Photo],
+        draft: &'a Draft,
+    },
+}
+
+/// The photos side by side, drawn from the bytes in memory. They live
+/// as long as the form does and are written nowhere.
+fn photo_strip(photos: &[Photo]) -> gtk::ScrolledWindow {
+    let strip = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    for photo in photos {
+        let bytes = gtk::glib::Bytes::from(photo.jpeg());
+        // These are the app's own re-encoded JPEGs, so a failure here
+        // would be a surprise; the form is still usable without one.
+        if let Ok(texture) = gtk::gdk::Texture::from_bytes(&bytes) {
+            let picture = gtk::Picture::for_paintable(&texture);
+            picture.set_content_fit(gtk::ContentFit::Contain);
+            picture.set_can_shrink(true);
+            picture.set_height_request(320);
+            picture.set_width_request(240);
+            strip.append(&picture);
+        }
+    }
+    gtk::ScrolledWindow::builder()
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .child(&strip)
+        .build()
+}
+
+/// What the owner should look at in a draft: the notes, then each field
+/// the photos and the catalog give differently. Everything is shown as
+/// plain text.
+fn draft_notes(draft: &Draft, kind: WorkType) -> gtk::Label {
+    let mut lines: Vec<String> = draft.notes.clone();
+    for difference in &draft.differences {
+        lines.push(format!(
+            "{}: the photos say \u{201c}{}\u{201d}; the catalog says \u{201c}{}\u{201d}.",
+            difference.field.label(kind),
+            difference.photo,
+            difference.catalog
+        ));
+    }
+    let label = gtk::Label::builder()
+        .use_markup(false)
+        .wrap(true)
+        .xalign(0.0)
+        .selectable(true)
+        .build();
+    label.set_label(&lines.join("\n"));
+    label
+}
+
+/// A small note at the end of a row saying where its text came from.
+/// It goes when the owner changes the text, which is then theirs.
+fn mark(row: &adw::EntryRow, source: Source) {
+    let note = gtk::Label::builder()
+        .label(source.label())
+        .css_classes(["dim-label", "caption"])
+        .build();
+    row.add_suffix(&note);
+    row.connect_changed(move |_| note.set_visible(false));
 }
 
 impl FormView {
@@ -248,6 +316,18 @@ impl FormView {
             .build();
         message.append(&message_text);
         message.append(&message_button);
+
+        if let Purpose::FromPhotos { photos, draft } = purpose {
+            let seen = adw::PreferencesGroup::builder()
+                .title("From the Photos")
+                .description("Check each field against the book. Nothing is saved until you save, and the photos are dropped when this form closes.")
+                .build();
+            seen.add(&photo_strip(photos));
+            let notes = draft_notes(draft, work.kind);
+            notes.set_margin_top(12);
+            seen.add(&notes);
+            column.append(&seen);
+        }
 
         if let Purpose::Review { written } = purpose {
             let old = adw::PreferencesGroup::builder()
@@ -292,6 +372,13 @@ impl FormView {
             .iter()
             .map(|field| (*field, entry_row(field.label(work.kind), work.get(*field))))
             .collect();
+        if let Purpose::FromPhotos { draft, .. } = purpose {
+            for (field, row) in &text {
+                if let Some(source) = draft.sources.get(field) {
+                    mark(row, *source);
+                }
+            }
+        }
         column.append(&about);
 
         // The people, in the order printed on the work.
@@ -299,6 +386,14 @@ impl FormView {
             .title("People")
             .description("In the order printed on the work. For an organisation or a single name, leave the given names empty.")
             .build();
+        if let Purpose::FromPhotos { draft, .. } = purpose
+            && let Some(source) = draft.people
+        {
+            people_group.set_description(Some(&format!(
+                "These names were {}. Check them, and their order, against the title page.",
+                source.label()
+            )));
+        }
         let people_list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])

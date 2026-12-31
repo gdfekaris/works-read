@@ -29,6 +29,10 @@ relm4 = { version = "0.11", default-features = false, features = ["macros", "lib
 cairo-rs = { version = "0.22", features = ["pdf"] }
 pangocairo = "0.22.9"
 
+[dev-dependencies]
+# For making pictures in tests; the same decoders the media crate has.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+
 [features]
 # For looking at the window during development: the app can be pointed
 # at a made-up list and told to save a picture of itself and quit. Off

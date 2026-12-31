@@ -9,6 +9,8 @@ use std::time::{Instant, SystemTime};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use relm4::{ComponentParts, ComponentSender, SimpleComponent};
+use works_core::intake::Photo;
+use works_core::intake::draft::Looked;
 use works_core::library::form::{Field, ReadingForm, WorkForm, name_from_text};
 use works_core::library::view::{self, Grouping, Options, Order};
 use works_core::mla::{Citation, Style, cite, clipboard_html, clipboard_text};
@@ -26,7 +28,7 @@ use crate::form::{FormView, Purpose};
 use crate::key_page::{self, Held};
 use crate::list::{List, Row};
 use crate::pages;
-use crate::trial::{self, Answer, Asked, Stopped};
+use crate::trial::{self, Answer, Asked, Read, Stopped};
 
 /// Which of the limits the app puts on itself at startup the kernel
 /// enforces. The Flatpak sandbox holds either way; these are a second
@@ -154,6 +156,16 @@ pub enum Msg {
         works_core::Reserved,
         Result<Vec<(String, works_core::Usage)>, works_core::intake::ExtractError>,
     ),
+    /// Ask for the photos of a book to add.
+    IntakeChoose,
+    IntakeChosen(Vec<PathBuf>),
+    /// The model has read the photos, or could not.
+    IntakeRead(works_core::Reserved, Result<Read, String>),
+    /// The catalog has answered, or could not be asked.
+    IntakeLooked(
+        works_core::Isbn13,
+        Result<Option<works_core::intake::draft::CatalogRecord>, String>,
+    ),
     /// Ask for the photos of one book to try the models on.
     TrialChoose,
     TrialChosen(Vec<PathBuf>),
@@ -174,6 +186,8 @@ pub enum Msg {
     PreviewSelect(usize),
     #[cfg(feature = "preview")]
     PreviewFormEnd,
+    #[cfg(feature = "preview")]
+    PreviewDraft(Vec<PathBuf>),
 }
 
 /// A page that takes the entry's pane while the owner keeps something
@@ -246,6 +260,9 @@ pub struct App {
     cancel: Arc<AtomicBool>,
     /// What the models last read, as text, for copying.
     trial_report: String,
+    /// A book whose photos have been read and whose edition is being
+    /// looked up: the photos and what was read from them.
+    intake: Option<(Vec<Photo>, works_core::intake::Extracted)>,
 }
 
 /// The form on screen and what it is for.
@@ -497,6 +514,67 @@ impl App {
         self.entry_buttons.set_visible(false);
         self.form_buttons.set_visible(false);
         self.done_button.set_visible(true);
+        self.split.set_show_content(true);
+    }
+
+    /// Asks the owner for photos through the system's file chooser,
+    /// which is what lets the app read them with no access of its own
+    /// to the owner's folders.
+    fn choose_photos(&self, sender: &ComponentSender<Self>, then: fn(Vec<PathBuf>) -> Msg) {
+        let photos = gtk::FileFilter::new();
+        photos.set_name(Some("Photos (JPEG, PNG, WebP)"));
+        for kind in ["image/jpeg", "image/png", "image/webp"] {
+            photos.add_mime_type(kind);
+        }
+        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&photos);
+        let dialog = gtk::FileDialog::builder()
+            .title("Choose the Photos of One Book")
+            .filters(&filters)
+            .build();
+        let sender = sender.clone();
+        dialog.open_multiple(
+            Some(&self.window),
+            None::<&gtk::gio::Cancellable>,
+            move |chosen| {
+                // Closing the dialog without choosing is not a problem
+                // to report.
+                let Ok(files) = chosen else { return };
+                let paths: Vec<PathBuf> = files
+                    .iter::<gtk::gio::File>()
+                    .filter_map(Result::ok)
+                    .filter_map(|file| file.path())
+                    .collect();
+                sender.input(then(paths));
+            },
+        );
+    }
+
+    /// Opens the form on a draft made from photos, for the owner to
+    /// check and save. The photos live in the form and go with it.
+    fn open_draft(
+        &mut self,
+        photos: &[Photo],
+        draft: &works_core::intake::draft::Draft,
+        sender: &ComponentSender<Self>,
+    ) {
+        let reading = ReadingForm::today(now().date());
+        let purpose = Purpose::FromPhotos { photos, draft };
+        let answer = sender.clone();
+        let view = FormView::new(&purpose, &draft.form, &reading, move || {
+            answer.input(Msg::FormAddReading);
+        });
+        self.page = None;
+        self.done_button.set_visible(false);
+        self.keep_button.set_visible(false);
+        self.entry_page.set_child(Some(&view.root));
+        self.entry_buttons.set_visible(false);
+        self.form_buttons.set_visible(true);
+        self.form = Some(OpenForm {
+            view,
+            editing: None,
+            looks_like: None,
+        });
         self.split.set_show_content(true);
     }
 
@@ -946,10 +1024,8 @@ impl SimpleComponent for App {
         let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let main_popover = gtk::Popover::builder().child(&menu_box).build();
         for (label, message) in [
-            (
-                "Copy the Citations Shown",
-                (|| Msg::CopyShown) as fn() -> Msg,
-            ),
+            ("Add from Photos…", (|| Msg::IntakeChoose) as fn() -> Msg),
+            ("Copy the Citations Shown", || Msg::CopyShown),
             ("Publishers", || Msg::ShowPage(Page::Publishers)),
             ("People", || Msg::ShowPage(Page::People)),
             ("Categories", || Msg::ShowPage(Page::Categories)),
@@ -1148,6 +1224,7 @@ impl SimpleComponent for App {
             key_busy: false,
             cancel: Arc::new(AtomicBool::new(false)),
             trial_report: String::new(),
+            intake: None,
         };
         // The key is forgotten after a quarter of an hour without use;
         // looking twice a minute is often enough.
@@ -1374,36 +1451,133 @@ impl SimpleComponent for App {
                 self.refresh_key_page(&sender);
             }
             Msg::TrialChoose => {
-                if self.key_for_request().is_none() {
+                if self.key_for_request().is_some() {
+                    self.choose_photos(&sender, Msg::TrialChosen);
+                }
+            }
+            Msg::IntakeChoose => {
+                if self.session.is_unlocked() {
+                    self.choose_photos(&sender, Msg::IntakeChosen);
+                } else {
+                    // The key page is where a key is entered or unlocked.
+                    self.show_page(Page::Key, &sender);
+                    self.say(
+                        "Adding from photos needs the API key. Enter or unlock it here first.",
+                    );
+                }
+            }
+            Msg::IntakeChosen(paths) => {
+                let count = paths.len();
+                if count == 0 || count > works_core::intake::MAX_PHOTOS {
+                    return self.say(&format!(
+                        "Choose between 1 and {} photos of one book.",
+                        works_core::intake::MAX_PHOTOS
+                    ));
+                }
+                let Some(key) = self.key_for_request() else {
                     return;
-                }
-                let photos = gtk::FileFilter::new();
-                photos.set_name(Some("Photos (JPEG, PNG, WebP)"));
-                for kind in ["image/jpeg", "image/png", "image/webp"] {
-                    photos.add_mime_type(kind);
-                }
-                let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
-                filters.append(&photos);
-                let dialog = gtk::FileDialog::builder()
-                    .title("Choose the Photos of One Book")
-                    .filters(&filters)
-                    .build();
+                };
+                let Some(db) = &self.db else { return };
+                let reserved = db.model().and_then(|model| {
+                    let most = works_net::extract::most(count);
+                    let reserved =
+                        db.reserve_call(now(), works_core::Task::Extract, model, most)?;
+                    Ok((model, reserved))
+                });
+                let (model, reserved) = match reserved {
+                    Ok(reserved) => reserved,
+                    Err(problem) => return self.problem(&problem),
+                };
+                self.intake = None;
+                self.cancel = Arc::new(AtomicBool::new(false));
+                let cancel = self.cancel.clone();
+                let page = trial::working(count, &sender);
+                self.show_built(Page::Trial, &page);
                 let sender = sender.clone();
-                dialog.open_multiple(
-                    Some(&self.window),
-                    None::<&gtk::gio::Cancellable>,
-                    move |chosen| {
-                        // Closing the dialog without choosing is not a
-                        // problem to report.
-                        let Ok(files) = chosen else { return };
-                        let paths: Vec<PathBuf> = files
-                            .iter::<gtk::gio::File>()
-                            .filter_map(Result::ok)
-                            .filter_map(|file| file.path())
-                            .collect();
-                        sender.input(Msg::TrialChosen(paths));
-                    },
-                );
+                glib::spawn_future_local(async move {
+                    let done = gtk::gio::spawn_blocking(move || {
+                        trial::read_book(&key, model, &paths, &cancel)
+                    })
+                    .await;
+                    let read = done.unwrap_or_else(|_| {
+                        Ok(Read {
+                            photos: Vec::new(),
+                            outcome: Err(works_core::intake::ExtractError::Lost(
+                                "the work stopped unexpectedly".to_owned(),
+                            )),
+                        })
+                    });
+                    sender.input(Msg::IntakeRead(reserved, read));
+                });
+            }
+            Msg::IntakeRead(reserved, read) => {
+                let Some(db) = &self.db else { return };
+                let Read { photos, outcome } = match read {
+                    Ok(read) => read,
+                    Err(why) => {
+                        // Nothing was sent, so nothing is owed.
+                        let _ = db.release_call(reserved);
+                        self.close_page();
+                        self.show_entry();
+                        return self.say(&format!("Nothing was sent: {why}."));
+                    }
+                };
+                let cost = works_core::intake::account(db, reserved, &outcome, |extraction| {
+                    extraction.attempts.as_slice()
+                });
+                if let Err(problem) = &cost {
+                    self.problem(problem);
+                }
+                let extracted = match outcome {
+                    Ok(extraction) => extraction.extracted,
+                    Err(why) => {
+                        self.close_page();
+                        self.show_entry();
+                        return self.say(&why.to_string());
+                    }
+                };
+                // The catalog is asked only for an ISBN it has not
+                // answered for before, and only if one was read.
+                let cached = match &extracted.isbn {
+                    None => Some(Looked::NoIsbn),
+                    Some(isbn) => db.catalog_cached(isbn, now()).unwrap_or(None),
+                };
+                if let Some(looked) = cached {
+                    let draft = works_core::intake::draft::draft(&extracted, &looked);
+                    return self.open_draft(&photos, &draft, &sender);
+                }
+                let Some(isbn) = extracted.isbn.clone() else {
+                    return;
+                };
+                self.intake = Some((photos, extracted));
+                let cancel = self.cancel.clone();
+                let sender = sender.clone();
+                glib::spawn_future_local(async move {
+                    let asked = isbn.clone();
+                    let done =
+                        gtk::gio::spawn_blocking(move || trial::look_up(&asked, &cancel)).await;
+                    let looked =
+                        done.unwrap_or_else(|_| Err("the lookup stopped unexpectedly".to_owned()));
+                    sender.input(Msg::IntakeLooked(isbn, looked));
+                });
+            }
+            Msg::IntakeLooked(isbn, looked) => {
+                let Some((photos, extracted)) = self.intake.take() else {
+                    return;
+                };
+                let looked = match looked {
+                    Ok(record) => {
+                        if let Some(db) = &self.db {
+                            // A cache that cannot be written only means
+                            // asking again another time.
+                            let _ = db.cache_catalog(&isbn, now(), record.as_ref());
+                        }
+                        record.map_or(Looked::NotFound, Looked::Found)
+                    }
+                    Err(why) => Looked::Failed(why),
+                };
+                let draft = works_core::intake::draft::draft(&extracted, &looked);
+                self.open_draft(&photos, &draft, &sender);
             }
             Msg::TrialChosen(paths) => {
                 let count = paths.len();
@@ -1496,7 +1670,38 @@ impl SimpleComponent for App {
                 let page = trial::report(&sections, &sender);
                 self.show_built(Page::Trial, &page);
             }
+            #[cfg(feature = "preview")]
+            Msg::PreviewDraft(paths) => {
+                use works_core::intake::draft::{CatalogRecord, draft};
+                let read = r#"{"title": "Low Tide", "subtitle": null,
+                    "publisher": "Northlight Press", "city": null, "year_published": "2019",
+                    "year_first_published": "1987", "edition": "2nd ed.", "volume": null,
+                    "series": null, "isbn": "9780306406157",
+                    "people": [{"role": "author", "family_name": "Okafor",
+                                "given_names": "Ada", "suffix": null},
+                               {"role": "afterword", "family_name": "Reyes",
+                                "given_names": "Ben", "suffix": null}]}"#;
+                let line = |text: &str| Line::new(text).ok();
+                let catalog = CatalogRecord {
+                    title: line("Low tide"),
+                    publisher: line("Harbor House"),
+                    city: line("Lakeland"),
+                    published: line("March 2019"),
+                    pages: Some(212),
+                    ..CatalogRecord::default()
+                };
+                let (Ok(photos), Ok(extracted)) = (
+                    trial::photos(&paths),
+                    works_core::intake::Extracted::from_answer(read),
+                ) else {
+                    return self.say("The preview's draft could not be made.");
+                };
+                let draft = draft(&extracted, &Looked::Found(catalog));
+                self.open_draft(&photos, &draft, &sender);
+            }
             Msg::TrialStop => {
+                // Photos waiting for the catalog are dropped with it.
+                self.intake = None;
                 self.cancel.store(true, Ordering::Relaxed);
                 self.say("Stopping after the request under way.");
             }

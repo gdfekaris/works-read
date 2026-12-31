@@ -5,7 +5,7 @@
 //! Photos are bytes in memory here and nowhere else. They are dropped
 //! when the work returns.
 
-use std::io::Read;
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -130,6 +130,40 @@ pub fn ask(
     Ok(answers)
 }
 
+/// What reading one book's photos came to: the photos, kept to show
+/// beside the draft, and the model's answer.
+#[derive(Debug)]
+pub struct Read {
+    pub photos: Vec<Photo>,
+    pub outcome: Result<Extraction, ExtractError>,
+}
+
+/// Prepares the chosen photos and asks the model to read them. An
+/// error means nothing was sent.
+pub fn read_book(
+    key: &ApiKey,
+    model: &'static str,
+    paths: &[PathBuf],
+    cancel: &Arc<AtomicBool>,
+) -> Result<Read, String> {
+    let photos = photos(paths)?;
+    let client = Client::new();
+    let reader = ClaudeExtractor::new(Claude::new(&client, key), model, Effort::Medium);
+    let outcome = reader.extract(&photos, cancel);
+    Ok(Read { photos, outcome })
+}
+
+/// Asks the book catalog for the edition with this ISBN. Nothing but
+/// the ISBN is sent, and no key.
+pub fn look_up(
+    isbn: &works_core::Isbn13,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Option<works_core::intake::draft::CatalogRecord>, String> {
+    use works_core::intake::Catalog;
+    let client = Client::new();
+    works_net::catalog::OpenLibrary::new(&client).by_isbn(isbn, cancel)
+}
+
 /// Sends a few words to see that the key works.
 pub fn test(
     key: &ApiKey,
@@ -221,7 +255,7 @@ pub fn working(photos: usize, sender: &ComponentSender<App>) -> gtk::Widget {
         format!("{photos} photos")
     };
     column.append(&gtk::Label::new(Some(&format!(
-        "Reading {photos} with each model. This can take a minute."
+        "Reading {photos}. This can take a minute."
     ))));
     let stop = gtk::Button::builder()
         .label("Stop")
@@ -347,6 +381,166 @@ mod tests {
                 .0
                 .starts_with("other (")
         );
+    }
+
+    /// Stands in for the model: answers with a made-up entry.
+    struct Reader;
+
+    impl Extractor for Reader {
+        fn most(&self, photos: usize) -> (String, Usage) {
+            (
+                "claude-opus-5-6".to_owned(),
+                works_net::extract::most(photos),
+            )
+        }
+
+        fn extract(&self, photos: &[Photo], _: &AtomicBool) -> Result<Extraction, ExtractError> {
+            assert_eq!(photos.len(), 2);
+            Ok(Extraction {
+                extracted: Extracted::from_answer(&ANSWER.replace("15-8", "15-7")).unwrap(),
+                attempts: vec![("claude-opus-5-6".to_owned(), Usage::default())],
+            })
+        }
+    }
+
+    /// A picture of noise, so that no stretch of its bytes could turn
+    /// up anywhere by chance.
+    fn noise(seed: u64, format: image::ImageFormat) -> Vec<u8> {
+        let mut state = seed;
+        let picture = image::RgbImage::from_fn(320, 240, |_, _| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let [r, g, b, ..] = state.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    /// Stretches of 24 bytes from all through `bytes`.
+    fn stretches(bytes: &[u8]) -> Vec<Vec<u8>> {
+        (1..=12)
+            .map(|n| bytes.len() * n / 13)
+            .map(|at| bytes[at..at + 24].to_vec())
+            .collect()
+    }
+
+    fn files_under(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files_under(&path, found);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+
+    /// A whole intake, from the chosen files to the saved entry, with
+    /// the log, the usage records, the catalog cache, and a backup all
+    /// written: afterwards no stretch of any photo, as chosen or as
+    /// prepared, is in any file the app keeps, and the owner's files
+    /// are as they were.
+    #[test]
+    fn an_intake_leaves_no_image_behind() {
+        use works_core::intake::draft::{CatalogRecord, Looked, draft};
+        use works_core::log::{Level, Limits, Log};
+        use works_core::paths::DataDir;
+        use works_core::{Database, ReadingDetails, Task, Timestamp, Year};
+
+        let root = std::env::temp_dir().join(format!("works-read-intake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (chosen, data) = (root.join("chosen"), root.join("data"));
+        std::fs::create_dir_all(&chosen).unwrap();
+        let originals = [
+            (chosen.join("cover.jpg"), noise(1, image::ImageFormat::Jpeg)),
+            (chosen.join("title.png"), noise(2, image::ImageFormat::Png)),
+        ];
+        for (path, bytes) in &originals {
+            std::fs::write(path, bytes).unwrap();
+        }
+        let paths: Vec<PathBuf> = originals.iter().map(|(path, _)| path.clone()).collect();
+
+        let now: Timestamp = "2026-12-30T14:05:09Z".parse().unwrap();
+        let dir = DataDir::open(&data).unwrap();
+        let db = Database::open(&dir, now).unwrap();
+        let mut log = Log::open(&dir.logs(), Limits::DEFAULT).unwrap();
+
+        // The intake, as the window runs it.
+        let photos = photos(&paths).unwrap();
+        let mut needles: Vec<Vec<u8>> = Vec::new();
+        for (_, bytes) in &originals {
+            needles.extend(stretches(bytes));
+        }
+        for photo in &photos {
+            needles.extend(stretches(photo.jpeg()));
+        }
+        // The search does find a photo where there is one.
+        assert!(
+            originals[0]
+                .1
+                .windows(24)
+                .any(|w| w == needles[0].as_slice())
+        );
+        let (model, most) = Reader.most(photos.len());
+        let reserved = db.reserve_call(now, Task::Extract, &model, most).unwrap();
+        let outcome = Reader.extract(&photos, &AtomicBool::new(false));
+        works_core::intake::account(&db, reserved, &outcome, |e| e.attempts.as_slice()).unwrap();
+        let extraction = outcome.unwrap();
+        let isbn = extraction.extracted.isbn.clone().unwrap();
+        let record = CatalogRecord::default();
+        db.cache_catalog(&isbn, now, Some(&record)).unwrap();
+        let draft = draft(&extraction.extracted, &Looked::Found(record));
+        // Whatever is printed of the photos is only their size.
+        log.write(
+            std::time::SystemTime::now(),
+            Level::Info,
+            &format!("read {photos:?} into {:?}", draft.notes),
+        )
+        .unwrap();
+        db.add_entry(
+            &draft.form.to_details().unwrap(),
+            &ReadingDetails::in_year(Year::new(2026).unwrap()),
+            now,
+        )
+        .unwrap();
+        db.rolling_backup(&dir, now).unwrap();
+        drop(photos);
+        drop(db);
+        drop(log);
+
+        // Everything the app keeps, searched for any stretch of a photo.
+        let mut kept = Vec::new();
+        files_under(&data, &mut kept);
+        assert!(kept.len() >= 3, "{kept:?}");
+        for path in &kept {
+            let bytes = std::fs::read(path).unwrap();
+            for needle in &needles {
+                assert!(
+                    !bytes.windows(needle.len()).any(|w| w == needle.as_slice()),
+                    "part of a photo is in {}",
+                    path.display()
+                );
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let known = name.ends_with(".sqlite") || name.ends_with(".log");
+            assert!(known, "an unexpected file was written: {}", path.display());
+        }
+        // The entry is there, so the search was of a real intake.
+        let db = Database::open(&dir, now).unwrap();
+        assert_eq!(db.entries().unwrap().len(), 1);
+        drop(db);
+        // The owner's files are as they were, and nothing was added
+        // beside them.
+        let mut left = Vec::new();
+        files_under(&chosen, &mut left);
+        assert_eq!(left.len(), originals.len());
+        for (path, bytes) in &originals {
+            assert_eq!(&std::fs::read(path).unwrap(), bytes);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
