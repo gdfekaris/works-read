@@ -5,8 +5,10 @@ article, film, or other work you have finished, stored as structured
 records and shown as MLA citations grouped by the year you finished each
 one.
 
-**State:** early development. The app opens an empty window and does
-nothing else yet. There is no release to install.
+**State:** early development. The reading list can be stored, backed
+up, exported, and imported, and a command-line tool can add to it and
+print it. The app itself still opens an empty window, and nothing
+produces citations yet. There is no release to install.
 
 ## Building
 
@@ -71,12 +73,30 @@ cargo audit
 cargo vet --locked
 ```
 
+### The command-line tool
+
+`works-read-cli` works on the same reading list as the app, without a
+window. It is for checking and moving the data, not for daily use.
+
+```sh
+cargo run -p works-cli -- init
+cargo run -p works-cli -- add --title "A Title" --author "Family, Given" \
+    --finished 2026-12-30
+cargo run -p works-cli -- list
+cargo run -p works-cli -- export ~/reading-list.json
+cargo run -p works-cli -- --data-dir /another/folder import ~/reading-list.json
+```
+
+Run it with no arguments for every command and option. Built this way
+it keeps its list in `~/.local/share/works-read`, which is not the
+folder the Flatpak uses; point it at another with `--data-dir`.
+
 ### Layout
 
 | Crate | What it holds |
 | --- | --- |
-| `works-core` | Everything about the reading list itself. No user interface and no network. |
-| `works-sandbox` | The limits the app puts on itself at startup. |
+| `works-core` | Everything about the reading list itself: the records, the database, backups, and the data file. No user interface and no network. |
+| `works-sandbox` | The limits the app and the command-line tool put on themselves at startup. |
 | `works-cli` | `works-read-cli`, a command-line front end to the core. |
 | `works-app` | The GTK application. |
 
@@ -103,6 +123,12 @@ little as possible. Each claim below says how to check it.
   `crates/works-sandbox/tests` apply the limits and try to break them. If
   your kernel cannot enforce part of this, the app says so in a banner;
   the Flatpak sandbox still applies.
+- **The command-line tool limits itself further,** since it only ever
+  works on local files: it can change files only in the data folder and,
+  for an export, the folder the file goes in; it can make no TCP
+  connection at all and open no socket of any kind. `works-read-cli
+  limits` prints what is in force, and `crates/works-cli/tests` runs the
+  built program under those limits.
 - **The app never runs other programs** and never hands a file or an
   address to another application. Those calls are banned in `clippy.toml`
   and the ban is enforced by `cargo clippy`.
@@ -110,7 +136,32 @@ little as possible. Each claim below says how to check it.
   `#![forbid(unsafe_code)]`. The only unsafe blocks are in the sandbox
   crate's tests, where they make the system calls the limits should
   refuse.
-- **The data folder and the log are yours alone** (modes 0700 and 0600).
+- **The database is opened defensively**
+  (`crates/works-core/src/storage/mod.rs`). SQLite is compiled in, with
+  no extension loading. A file is opened only if it is a works-read
+  database whose tables, indexes, and triggers are exactly the ones the
+  app creates; anything else is refused, never repaired. Defensive mode
+  is on, the schema is not trusted to run functions, no other database
+  can be attached, and every table is `STRICT`.
+- **Every SQL statement is fixed text.** Values reach SQLite only as
+  bound parameters; a test reads the source and fails if a statement is
+  ever built from a value.
+- **A data file is read as untrusted.** Before one row is written, an
+  import checks the file's size and version, every value against the
+  rules the app applies to what you type, and every reference between
+  records. It reads only into an empty list, in one transaction, so a
+  refused file changes nothing
+  (`crates/works-core/src/storage/datafile.rs`, with a set of damaged and
+  hostile files in its tests).
+- **A crash cannot leave the list half written.** Every change is one
+  transaction, and tests copy the files as a power cut would leave them
+  and open them again.
+- **Backups are made by SQLite itself and checked** before they are
+  kept: one before any upgrade of the database's format, and one on each
+  day the list has changed. They are in the `backups` folder beside the
+  database.
+- **The data folder, the database, backups, exported files, and the log
+  are yours alone** (modes 0700 and 0600).
   Every log line is filtered so that nothing shaped like an API key can
   be written and text from outside cannot forge a line
   (`crates/works-core/src/log.rs`).
