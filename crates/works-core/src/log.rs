@@ -10,9 +10,9 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use crate::Error;
+use crate::{Error, Timestamp};
 
 const FILE_NAME: &str = "works-read.log";
 /// The longest line kept; the rest of a longer one is dropped.
@@ -87,7 +87,12 @@ impl Log {
     /// Adds one line, stamped with `now`. The clock is handed in so that
     /// the core never reads it.
     pub fn write(&mut self, now: SystemTime, level: Level, message: &str) -> Result<(), Error> {
-        let line = format!("{} {} {}\n", timestamp(now), level.label(), clean(message));
+        let line = format!(
+            "{} {} {}\n",
+            Timestamp::from_system(now),
+            level.label(),
+            clean(message)
+        );
         let length = line.len() as u64;
         if self.written > 0 && self.written.saturating_add(length) > self.limits.max_bytes {
             self.rotate()?;
@@ -176,49 +181,12 @@ fn key_at(text: &str) -> Option<&str> {
     (end >= MIN_KEY_TAIL).then(|| &tail[end..])
 }
 
-/// `time` as `2026-12-30T14:05:09Z`. Written out by hand so the core
-/// needs no date library for one line prefix.
-fn timestamp(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs();
-    let (days, in_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        in_day / 3600,
-        in_day % 3600 / 60,
-        in_day % 60
-    )
-}
-
-/// The calendar date `days` after 1 January 1970, by the usual
-/// era-based method: shift the year to start in March so the leap day
-/// falls at its end, then count in 400-year eras.
-fn civil_from_days(days: u64) -> (u64, u64, u64) {
-    let shifted = days + 719_468;
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_shifted = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_shifted + 2) / 5 + 1;
-    let month = if month_shifted < 10 {
-        month_shifted + 3
-    } else {
-        month_shifted - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    (year, month, day)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, UNIX_EPOCH};
 
     /// A new, empty folder for one test.
     pub(crate) fn temp_dir(name: &str) -> PathBuf {
@@ -250,20 +218,6 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(read(&dir, FILE_NAME), "2026-12-30T14:05:09Z info started\n");
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn dates_are_right_across_leap_years_and_centuries() {
-        for (seconds, expected) in [
-            (0, "1970-01-01T00:00:00Z"),
-            (951_782_400, "2000-02-29T00:00:00Z"),
-            (951_868_800, "2000-03-01T00:00:00Z"),
-            (1_709_251_199, "2024-02-29T23:59:59Z"),
-            (1_735_689_600, "2025-01-01T00:00:00Z"),
-            (4_107_542_400, "2100-03-01T00:00:00Z"),
-        ] {
-            assert_eq!(timestamp(at(seconds)), expected);
-        }
     }
 
     #[test]
