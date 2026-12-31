@@ -7,9 +7,11 @@ one.
 
 **State:** early development. The reading list can be stored, backed
 up, exported, and imported, and each work is turned into an MLA
-citation (seventh edition) by fixed rules. A command-line tool can add
-to the list and print it. The app itself still opens an empty window.
-There is no release to install.
+citation (seventh edition) by fixed rules. A list kept by hand in an
+OpenDocument file can be imported, and the list can be written out as
+an OpenDocument or Word document. All of this is driven from a
+command-line tool; the app itself still opens an empty window. There
+is no release to install.
 
 ## Building
 
@@ -88,6 +90,24 @@ cargo run -p works-cli -- export ~/reading-list.json
 cargo run -p works-cli -- --data-dir /another/folder import ~/reading-list.json
 ```
 
+A reading list kept as an OpenDocument text file, with a line for each
+year and MLA citations under it, can be brought in. `check-document`
+changes nothing and says what an import would find; with `--review` it
+also writes a page showing every entry it could not read and every
+entry the app would now cite differently:
+
+```sh
+cargo run -p works-cli -- check-document ~/list.odt --review ~/review.html
+cargo run -p works-cli -- import-document ~/list.odt
+cargo run -p works-cli -- export-document ~/reading-list.odt
+cargo run -p works-cli -- export-document ~/works-cited.docx --arrangement one-list
+cargo run -p works-cli -- compare-documents ~/list.odt ~/reading-list.odt
+```
+
+Every paragraph of an imported document is kept word for word. An
+entry is read into fields only if every part of it is recognised;
+otherwise it is kept exactly as written and marked for review.
+
 Run it with no arguments for every command and option. Built this way
 it keeps its list in `~/.local/share/works-read`, which is not the
 folder the Flatpak uses; point it at another with `--data-dir`.
@@ -96,7 +116,7 @@ folder the Flatpak uses; point it at another with `--data-dir`.
 
 | Crate | What it holds |
 | --- | --- |
-| `works-core` | Everything about the reading list itself: the records, the database, backups, the data file, and the citation formatter. No user interface and no network. |
+| `works-core` | Everything about the reading list itself: the records, the database, backups, the data file, the citation formatter, the document import, and the document export. No user interface and no network. |
 | `works-sandbox` | The limits the app and the command-line tool put on themselves at startup. |
 | `works-cli` | `works-read-cli`, a command-line front end to the core. |
 | `works-app` | The GTK application. |
@@ -164,6 +184,18 @@ little as possible. Each claim below says how to check it.
   the tests pass titles full of markup through each. The one notation
   read from stored text is a pair of asterisks for italics in a citation
   typed by hand.
+- **A document to import is read as untrusted**
+  (`crates/works-core/src/import/odt.rs`). It is a zip archive of XML,
+  so its size, the number of its members, and what any member unpacks
+  to are capped while reading, which stops a zip bomb early. Nothing is
+  unpacked to disk and no name inside the archive is used as a path.
+  XML that declares a document type is refused outright, so there are
+  no entities to expand or follow. The tests include each of these
+  attacks. The reader runs inside the command-line tool's own limits.
+- **Exported documents are written by the app's own code.** It never
+  starts an office program. Every piece of text is escaped for XML, and
+  the tests pass titles full of markup through both writers and read
+  the files back.
 - **A crash cannot leave the list half written.** Every change is one
   transaction, and tests copy the files as a power cut would leave them
   and open them again.
