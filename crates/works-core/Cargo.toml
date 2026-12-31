@@ -19,3 +19,13 @@ uuid = { version = "1.28.0", default-features = false, features = ["std", "v4"] 
 # The data file every record can be exported to and read back from.
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+# The old reading list is an OpenDocument file, and the exported lists
+# are OpenDocument and Word files: all zip archives. Deflate only,
+# through the pure-Rust zlib port, without the other formats and the
+# encryption the crate offers.
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Reads the XML inside. It has no dependencies, does no I/O, and
+# refuses a document that declares a DTD.
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
+# Names the document an entry was imported from by its contents.
+sha2 = { version = "0.11.0", default-features = false }
