@@ -141,8 +141,15 @@ pub fn marked(paragraph: &Paragraph) -> String {
 /// without the full stop that closes them. Nothing if it opens with
 /// its title.
 pub fn opening(paragraph: &Paragraph) -> Option<String> {
-    match pieces(paragraph).first() {
-        Some(Piece::Text(text)) => {
+    let pieces = pieces(paragraph);
+    // The names end where the title begins. An entry with no italics
+    // and no quotation marks does not show where that is.
+    let titled = pieces.iter().any(|piece| match piece {
+        Piece::Italic(_) => true,
+        Piece::Text(text) => text.contains('“'),
+    });
+    match pieces.first() {
+        Some(Piece::Text(text)) if titled => {
             let names = text.split(" “").next().unwrap_or(text).trim();
             Some(names.strip_suffix('.').unwrap_or(names).trim().to_owned())
         }

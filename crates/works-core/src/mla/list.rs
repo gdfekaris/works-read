@@ -107,6 +107,20 @@ struct FiledBy {
 
 fn filed_by(work: &WorkDetails) -> FiledBy {
     let title = title_key(work);
+    // A citation typed by hand is filed by its own first words: it
+    // opens with whatever the owner chose to open it with.
+    if let Some(typed) = &work.citation_override {
+        // Up to its first full stop it gives a name, family name
+        // first, or a title; after that, the rest.
+        let typed = typed.as_str();
+        let (opening, rest) = typed.split_once(". ").unwrap_or((typed, ""));
+        let (family, given) = opening.split_once(", ").unwrap_or((opening, ""));
+        return FiledBy {
+            first: (letters(family), letters(given)),
+            others: Vec::new(),
+            title: letters(rest),
+        };
+    }
     match mla7::filed_under(work)
         .as_ref()
         .map(|f| f.people.as_slice())
@@ -389,6 +403,23 @@ mod tests {
         let listed = listed(&works, true);
         assert_eq!(listed.iter().filter(|c| c.starts_with("---")).count(), 1);
         assert!(listed[1].starts_with("---. *Zulu*"), "{listed:?}");
+    }
+
+    #[test]
+    fn a_hand_typed_citation_is_filed_by_its_own_first_words() {
+        let works = [
+            Make::book("Zulu").author("Reyes, Ben").done(),
+            // Its fields would file it under "Okafor" and "Alpha".
+            Make::book("Alpha")
+                .author("Okafor, Ada")
+                .typed("Varga, Ilse. *Mike*. Typed.")
+                .done(),
+            Make::book("Kilo")
+                .typed("Abbot, Di (w), Cy Lund (a). *Kilo*. Typed.")
+                .done(),
+            Make::book("Tango").author("Lund, Cy").done(),
+        ];
+        assert_eq!(titles(&works), ["Kilo", "Tango", "Zulu", "Alpha"]);
     }
 
     #[test]

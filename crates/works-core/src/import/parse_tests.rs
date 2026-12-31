@@ -482,4 +482,11 @@ fn the_opening_of_an_entry_is_its_names_as_written() {
         Some("Okafor, Ada")
     );
     assert_eq!(opening(&paragraph("*Low Tide*. Dir. Ben Reyes.")), None);
+    // With nothing to show where the title begins, there is no telling.
+    assert_eq!(
+        opening(&paragraph(
+            "Okafor, Ada. A Title. Boston: Harbor, 2019. Print."
+        )),
+        None
+    );
 }

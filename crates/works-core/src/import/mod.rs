@@ -299,12 +299,17 @@ pub fn plan(document: &odt::Document, file_name: &str) -> Result<Plan, Error> {
                 kept_as_written(&written, section.as_deref(), &untitled)
             }
         };
-        above_written = written
-            .split('*')
-            .next()
-            .map(|names| names.split(" “").next().unwrap_or(names).trim())
-            .map(|names| names.strip_suffix('.').unwrap_or(names).to_owned())
-            .filter(|names| !names.is_empty() && !written.starts_with('*'));
+        // The names this entry opens with, as written, for an entry
+        // below that opens with three hyphens. They end where the title
+        // begins; with no italics and no quotation marks to show where
+        // that is, they cannot be told, and hyphens below stay hyphens.
+        above_written = (written.contains(['*', '“']) && !written.starts_with('*'))
+            .then(|| {
+                let names = written.split('*').next().unwrap_or("");
+                let names = names.split(" “").next().unwrap_or(names).trim();
+                names.strip_suffix('.').unwrap_or(names).to_owned()
+            })
+            .filter(|names| !names.is_empty());
 
         planned.written = Some(written);
         // The same work read again is one work with another reading.

@@ -377,3 +377,25 @@ fn two_documents_are_compared_year_by_year() {
     assert_eq!(itself.same, 4);
     assert!(itself.only_in_first.is_empty() && itself.only_in_second.is_empty());
 }
+
+#[test]
+fn hyphens_below_an_entry_with_no_title_marked_stay_hyphens() {
+    // With no italics, where the names end cannot be told, so the
+    // entry below is kept with its hyphens and nothing is invented.
+    let plan = plan(
+        &document(&[
+            "2020",
+            "Okafor, Ada. A title with no italics. Boston: Harbor, 2019. Print.",
+            "---. *Bravo*. Boston: Harbor, 2019. Print.",
+        ]),
+        "list.odt",
+    )
+    .unwrap();
+    let written: Vec<&str> = plan
+        .paragraphs
+        .iter()
+        .filter_map(|p| p.written.as_deref())
+        .collect();
+    assert_eq!(written[1], "---. *Bravo*. Boston: Harbor, 2019. Print.");
+    assert_eq!(plan.report.needs_review, 2);
+}
