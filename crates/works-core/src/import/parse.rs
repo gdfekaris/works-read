@@ -489,8 +489,11 @@ fn lift_note(entry: &str) -> Result<(String, Option<String>), Unread> {
         }
         let close = close.ok_or("a bracket that is never closed")?;
         let note = &entry[open + 1..close];
-        if note.chars().count() < 12 {
-            // A mark after a name, or a year: not a note. Look further.
+        // Brackets within a title are part of the title.
+        let in_title = entry[..open].matches('*').count() % 2 == 1;
+        if in_title || note.chars().count() < 12 {
+            // A mark after a name, a year, or part of a title: not a
+            // note. Look further.
             search = close;
             continue;
         }

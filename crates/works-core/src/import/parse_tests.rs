@@ -375,6 +375,13 @@ fn brackets_that_are_a_note_and_brackets_that_are_not() {
     );
     assert!(read.work.notes.is_some());
     assert_eq!(read.work.series, None);
+    // Brackets inside a title are part of the title, however long.
+    let read = read_one(
+        "Okafor, Ada (w & a). *Tide (Omnibus Edition): Volume One*. 1986-92. Boston: Harbor, 2015. Print.",
+    );
+    assert_eq!(read.work.title.as_str(), "Tide (Omnibus Edition)");
+    assert_eq!(read.work.subtitle.unwrap().as_str(), "Volume One");
+    assert_eq!(read.work.notes, None);
     // Brackets set against a word are part of the word.
     assert_eq!(
         round("Varga, Ilse. *Foams*. 2004. Trans. Tom Hale. Boston: Harbortext(e), 2016. Print."),

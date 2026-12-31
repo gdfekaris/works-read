@@ -176,15 +176,28 @@ fn hyphens_filled(entry: &str, above: Option<&str>) -> String {
 /// A work for an entry the reader would not vouch for: its citation
 /// is the entry itself, as the owner wrote it, and it is marked for
 /// review. The title is the italic stretch, or failing that whatever
-/// stands between quotation marks, or the first words.
+/// stands between quotation marks, whichever comes first, or failing
+/// both the first words.
 fn kept_as_written(entry: &str, section: Option<&str>, untitled: &Line) -> WorkDetails {
     let between = |open: char, close: char| -> Option<&str> {
         let start = entry.find(open)? + open.len_utf8();
         let end = start + entry[start..].find(close)?;
         Some(entry[start..end].trim().trim_end_matches('.'))
     };
-    let title = between('*', '*')
-        .or_else(|| between('“', '”'))
+    // Whichever comes first is the work's own title: in italics for a
+    // book, in quotation marks for something inside one.
+    let quoted_first = match (entry.find('“'), entry.find('*')) {
+        (Some(quote), Some(italic)) => quote < italic,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let (first, second) = if quoted_first {
+        (between('“', '”'), between('*', '*'))
+    } else {
+        (between('*', '*'), between('“', '”'))
+    };
+    let title = first
+        .or(second)
         .and_then(|found| Line::new(found).ok())
         .or_else(|| {
             let opening: String = entry.chars().take(120).collect();
@@ -323,7 +336,11 @@ pub fn plan(document: &odt::Document, file_name: &str) -> Result<Plan, Error> {
             .first()
             .map(|c| c.name.sort_key())
             .unwrap_or_default();
-        let title = work.details.title.as_str().to_lowercase();
+        let mut title = work.details.title.as_str().to_lowercase();
+        if let Some(subtitle) = &work.details.subtitle {
+            title.push_str(": ");
+            title.push_str(&subtitle.as_str().to_lowercase());
+        }
         *titled.entry((title, first)).or_default() += 1;
     }
     report.possible_duplicates = titled.values().filter(|n| **n > 1).sum();
