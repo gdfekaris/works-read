@@ -27,11 +27,11 @@ pub(crate) fn full_work() -> WorkDetails {
         container_title: Some(line("The Northlight Reader")),
         container_number: Some(line("12.3")),
         location: Some(line("45-67")),
-        publication_date: Some(line("5 May 2016")),
+        publication_date: Some("2016-05-05".parse().unwrap()),
+        accessed_on: Some(day("2016-05-06")),
         publisher: Some(line("Northlight Books, Inc.")),
         publisher_short: Some(line("Northlight")),
         publication_city: Some(line("Boston")),
-        publication_year: Some(year(2016)),
         original_publication_year: Some(year(1987)),
         edition_statement: Some(line("2nd ed.")),
         volume: Some(line("2")),
@@ -43,7 +43,7 @@ pub(crate) fn full_work() -> WorkDetails {
         page_count: Some(212),
         notes: Some(Prose::new("Borrowed.\nReturn by spring.").unwrap()),
         citation_override: Some(line(
-            "Varga, Ilse. Winter Arithmetic. Boston: Northlight, 2016.",
+            "Varga, Ilse. *Winter Arithmetic*. Boston: Northlight, 2016.",
         )),
         needs_review: true,
         contributors: vec![

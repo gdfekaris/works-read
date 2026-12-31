@@ -23,6 +23,7 @@ pub enum Why {
     /// Not one of a fixed set of words, such as the kinds of work.
     UnknownWord,
     DateFormat,
+    PartialDateFormat,
     NoSuchDate,
     TimeFormat,
     NotAnIsbn,
@@ -43,6 +44,9 @@ impl fmt::Display for Why {
             Self::OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::UnknownWord => f.write_str("is not one of the known choices"),
             Self::DateFormat => f.write_str("must be written as YYYY-MM-DD"),
+            Self::PartialDateFormat => {
+                f.write_str("must be written as YYYY, YYYY-MM, or YYYY-MM-DD")
+            }
             Self::NoSuchDate => f.write_str("is a date that does not exist"),
             Self::TimeFormat => f.write_str("must be written as YYYY-MM-DDTHH:MM:SSZ"),
             Self::NotAnIsbn => f.write_str("is not an ISBN of 10 or 13 digits"),

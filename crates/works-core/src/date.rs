@@ -159,6 +159,111 @@ impl From<Date> for String {
     }
 }
 
+/// When something was published, as exactly as is known: a year, a
+/// year and month, or a full date. A book has a year; a magazine issue
+/// a month or a day.
+///
+/// Stored as `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PartialDate {
+    year: u16,
+    month: Option<u8>,
+    day: Option<u8>,
+}
+
+impl PartialDate {
+    pub fn in_year(year: Year) -> Self {
+        Self {
+            year: year.0,
+            month: None,
+            day: None,
+        }
+    }
+
+    pub fn year(self) -> Year {
+        Year(self.year)
+    }
+
+    pub fn month(self) -> Option<u8> {
+        self.month
+    }
+
+    /// The day of the month, present only when the month is.
+    pub fn day(self) -> Option<u8> {
+        self.day
+    }
+}
+
+impl From<Date> for PartialDate {
+    fn from(date: Date) -> Self {
+        Self {
+            year: date.year,
+            month: Some(date.month),
+            day: Some(date.day),
+        }
+    }
+}
+
+impl FromStr for PartialDate {
+    type Err = Why;
+
+    fn from_str(s: &str) -> Result<Self, Why> {
+        let b = s.as_bytes();
+        match b.len() {
+            4 => {
+                let year = number(b).ok_or(Why::PartialDateFormat)?;
+                let year = Year::new(i64::from(year)).map_err(|_| Why::NoSuchDate)?;
+                Ok(Self::in_year(year))
+            }
+            7 if b[4] == b'-' => {
+                // The first of the month exists whenever the month does.
+                let first: Date = format!("{s}-01").parse().map_err(|why| match why {
+                    Why::DateFormat => Why::PartialDateFormat,
+                    other => other,
+                })?;
+                Ok(Self {
+                    year: first.year,
+                    month: Some(first.month),
+                    day: None,
+                })
+            }
+            10 => s.parse::<Date>().map(Self::from).map_err(|why| match why {
+                Why::DateFormat => Why::PartialDateFormat,
+                other => other,
+            }),
+            _ => Err(Why::PartialDateFormat),
+        }
+    }
+}
+
+impl fmt::Display for PartialDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04}", self.year)?;
+        if let Some(month) = self.month {
+            write!(f, "-{month:02}")?;
+        }
+        if let Some(day) = self.day {
+            write!(f, "-{day:02}")?;
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<String> for PartialDate {
+    type Error = Why;
+
+    fn try_from(text: String) -> Result<Self, Why> {
+        text.parse()
+    }
+}
+
+impl From<PartialDate> for String {
+    fn from(date: PartialDate) -> String {
+        date.to_string()
+    }
+}
+
 /// A year: of publication, or the one a work was finished in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
@@ -374,6 +479,64 @@ mod tests {
             assert!(d > previous);
             previous = d;
         }
+    }
+
+    #[test]
+    fn a_date_may_be_known_only_in_part() {
+        for text in ["2016", "2016-05", "2016-05-05", "0001", "9999-12-31"] {
+            let parsed: PartialDate = text.parse().unwrap();
+            assert_eq!(parsed.to_string(), text);
+        }
+        let month: PartialDate = "2014-09".parse().unwrap();
+        assert_eq!(
+            (month.year().get(), month.month(), month.day()),
+            (2014, Some(9), None)
+        );
+        let full = PartialDate::from(date("2015-05-05"));
+        assert_eq!((full.month(), full.day()), (Some(5), Some(5)));
+        assert_eq!(
+            PartialDate::in_year(Year::new(1813).unwrap()).to_string(),
+            "1813"
+        );
+        // A year sorts before its months, and a month before its days.
+        let order = ["2015", "2015-05", "2015-05-05", "2015-06", "2016"];
+        let mut parsed: Vec<PartialDate> = order.iter().rev().map(|t| t.parse().unwrap()).collect();
+        parsed.sort();
+        assert_eq!(
+            parsed.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            order
+        );
+    }
+
+    #[test]
+    fn a_partial_date_that_is_malformed_or_impossible_is_refused() {
+        for text in [
+            "",
+            "16",
+            "2016-",
+            "2016-5",
+            "2016/05",
+            "201605",
+            "2016-05-5",
+            "May 2016",
+            "２０１６",
+            "2016-05-05T",
+        ] {
+            assert_eq!(
+                text.parse::<PartialDate>(),
+                Err(Why::PartialDateFormat),
+                "{text:?}"
+            );
+        }
+        for text in ["0000", "2016-00", "2016-13", "2016-02-30"] {
+            assert_eq!(
+                text.parse::<PartialDate>(),
+                Err(Why::NoSuchDate),
+                "{text:?}"
+            );
+        }
+        assert!(serde_json::from_str::<PartialDate>("\"2016-05\"").is_ok());
+        assert!(serde_json::from_str::<PartialDate>("2016").is_err());
     }
 
     #[test]

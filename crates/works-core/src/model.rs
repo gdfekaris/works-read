@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use crate::text::{Invalid, Why};
 use crate::{
-    AttributeSource, Date, Format, Isbn13, LegacyStatus, Line, Prose, Rating, Role, Timestamp, Uid,
-    WorkType, Year,
+    AttributeSource, Date, Format, Isbn13, LegacyStatus, Line, PartialDate, Prose, Rating, Role,
+    Timestamp, Uid, WorkType, Year,
 };
 
 macro_rules! row_id {
@@ -102,14 +102,16 @@ pub struct WorkDetails {
     pub container_number: Option<Line>,
     /// Pages, or the venue of a performance.
     pub location: Option<Line>,
-    /// A fuller date when the kind of work needs one.
-    pub publication_date: Option<Line>,
+    /// When it was published: a year for a book, a month or a day
+    /// for an issue of a periodical or a performance.
+    pub publication_date: Option<PartialDate>,
+    /// The day a web page was read, which its citation gives.
+    pub accessed_on: Option<Date>,
     /// The publisher as printed.
     pub publisher: Option<Line>,
     /// The shortened form of the publisher that a citation shows.
     pub publisher_short: Option<Line>,
     pub publication_city: Option<Line>,
-    pub publication_year: Option<Year>,
     pub original_publication_year: Option<Year>,
     pub edition_statement: Option<Line>,
     pub volume: Option<Line>,
@@ -144,10 +146,10 @@ impl WorkDetails {
             container_number: None,
             location: None,
             publication_date: None,
+            accessed_on: None,
             publisher: None,
             publisher_short: None,
             publication_city: None,
-            publication_year: None,
             original_publication_year: None,
             edition_statement: None,
             volume: None,

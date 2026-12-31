@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use works_core::paths::DataDir;
 use works_core::{
     BackupOutcome, Contributor, DataFile, Database, Date, Entry, Format, Invalid, Isbn13, Line,
-    PersonName, Prose, Rating, ReadingDetails, Role, Timestamp, WorkDetails, Year,
+    PartialDate, PersonName, Prose, Rating, ReadingDetails, Role, Timestamp, WorkDetails, Year,
 };
 use works_sandbox::Enforced;
 
@@ -171,7 +171,7 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
                         Year::new(n)
                             .map_err(|why| refused(option, Invalid::new("year published", why)))
                     })?;
-                work.publication_year = Some(year);
+                work.publication_date = Some(PartialDate::in_year(year));
             }
             "--isbn" => {
                 let isbn: Isbn13 = value

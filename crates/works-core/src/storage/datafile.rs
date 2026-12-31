@@ -31,12 +31,14 @@
 //!   recording, web, other. `format` is print, ebook, or audiobook.
 //!   Then the citation's parts: `title`, `subtitle`, `container_title`
 //!   and `container_number` (the journal or anthology the work is in),
-//!   `location` (pages or venue), `publication_date`, `publisher` (as
-//!   printed), `publisher_short` (as cited), `publication_city`,
-//!   `publication_year`, `original_publication_year`,
-//!   `edition_statement`, `volume`, `series`, `medium`, `isbn13` (13
-//!   digits), `language`, `page_count`, `notes`, `citation_override`
-//!   (a citation typed by hand), `needs_review`.
+//!   `location` (pages or venue), `publication_date` (as exactly as
+//!   known: `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`), `accessed_on` (the
+//!   date a web page was read), `publisher` (as printed),
+//!   `publisher_short` (as cited), `publication_city`,
+//!   `original_publication_year`, `edition_statement`, `volume`,
+//!   `series`, `medium`, `isbn13` (13 digits), `language`,
+//!   `page_count`, `notes`, `citation_override` (a citation typed by
+//!   hand, in which asterisks mark italics), `needs_review`.
 //!   `contributors` lists, in the order printed on the work, a
 //!   `person` (a uuid from people) and a `role`: author, editor,
 //!   translator, illustrator, narrator, introduction, director, or
@@ -77,8 +79,8 @@ use super::records::{
 };
 use crate::model::{LegacyDetails, PersonName, ReadingDetails, Verbatim, WorkDetails};
 use crate::{
-    AttributeSource, Date, Error, Format, Isbn13, LegacyStatus, Line, Prose, Rating, Role,
-    Timestamp, Uid, WorkType, Year,
+    AttributeSource, Date, Error, Format, Isbn13, LegacyStatus, Line, PartialDate, Prose, Rating,
+    Role, Timestamp, Uid, WorkType, Year,
 };
 
 /// What the `format` field of every data file says.
@@ -177,11 +179,11 @@ pub struct WorkRecord {
     pub container_title: Option<Line>,
     pub container_number: Option<Line>,
     pub location: Option<Line>,
-    pub publication_date: Option<Line>,
+    pub publication_date: Option<PartialDate>,
+    pub accessed_on: Option<Date>,
     pub publisher: Option<Line>,
     pub publisher_short: Option<Line>,
     pub publication_city: Option<Line>,
-    pub publication_year: Option<Year>,
     pub original_publication_year: Option<Year>,
     pub edition_statement: Option<Line>,
     pub volume: Option<Line>,
@@ -460,11 +462,11 @@ impl WorkRecord {
             container_title: self.container_title.clone(),
             container_number: self.container_number.clone(),
             location: self.location.clone(),
-            publication_date: self.publication_date.clone(),
+            publication_date: self.publication_date,
+            accessed_on: self.accessed_on,
             publisher: self.publisher.clone(),
             publisher_short: self.publisher_short.clone(),
             publication_city: self.publication_city.clone(),
-            publication_year: self.publication_year,
             original_publication_year: self.original_publication_year,
             edition_statement: self.edition_statement.clone(),
             volume: self.volume.clone(),
@@ -587,10 +589,10 @@ impl Database {
                 container_number: d.container_number,
                 location: d.location,
                 publication_date: d.publication_date,
+                accessed_on: d.accessed_on,
                 publisher: d.publisher,
                 publisher_short: d.publisher_short,
                 publication_city: d.publication_city,
-                publication_year: d.publication_year,
                 original_publication_year: d.original_publication_year,
                 edition_statement: d.edition_statement,
                 volume: d.volume,

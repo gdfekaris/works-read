@@ -290,10 +290,7 @@ mod tests {
         assert_eq!(marked("1984. Print.").markdown(), "1984\\. Print.");
         assert_eq!(marked("12) twelve").markdown(), "12\\) twelve");
         assert_eq!(marked("1984 was a year").markdown(), "1984 was a year");
-        assert_eq!(
-            marked("> quoted").markdown(),
-            "\\\\> quoted".replacen("\\\\", "\\", 1)
-        );
+        assert_eq!(marked("> quoted").markdown(), "\\> quoted");
         assert_eq!(marked("+ plus").markdown(), "\\+ plus");
         assert_eq!(marked("*1984*. Print.").markdown(), "*1984*. Print.");
     }

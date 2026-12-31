@@ -84,13 +84,19 @@ CREATE TABLE work (
     container_number          TEXT CHECK (container_number <> ''),
     -- Pages, or the venue of a performance.
     location                  TEXT CHECK (location <> ''),
-    -- A fuller date when the kind of work needs one.
-    publication_date          TEXT CHECK (publication_date <> ''),
+    -- When it was published, as exactly as is known: YYYY, YYYY-MM,
+    -- or YYYY-MM-DD.
+    publication_date          TEXT CHECK (
+        publication_date GLOB '[0-9][0-9][0-9][0-9]'
+        OR publication_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+        OR publication_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    -- The day a web page was read.
+    accessed_on               TEXT CHECK (
+        accessed_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     -- The publisher as printed, and the shortened form a citation shows.
     publisher                 TEXT CHECK (publisher <> ''),
     publisher_short           TEXT CHECK (publisher_short <> ''),
     publication_city          TEXT CHECK (publication_city <> ''),
-    publication_year          INTEGER CHECK (publication_year BETWEEN 1 AND 9999),
     original_publication_year INTEGER CHECK (original_publication_year BETWEEN 1 AND 9999),
     edition_statement         TEXT CHECK (edition_statement <> ''),
     volume                    TEXT CHECK (volume <> ''),
