@@ -1,0 +1,522 @@
+//! The MLA Handbook for Writers of Research Papers, seventh edition
+//! (2009), as fixed rules.
+//!
+//! An entry is a run of elements, each closed by a full stop: who made
+//! the work, what it is called, who else worked on it, and where, by
+//! whom, and when it was published, ending with the medium it was read
+//! in. Which elements there are, and their order, depends on the kind
+//! of work. Section numbers in the comments are the handbook's.
+
+use super::spans::Citation;
+use super::{dates, names, publisher};
+use crate::model::{PersonName, WorkDetails};
+use crate::{Format, Role, WorkType};
+
+/// An entry under construction.
+struct Entry {
+    out: Citation,
+}
+
+impl Entry {
+    fn new() -> Self {
+        Self {
+            out: Citation::new(),
+        }
+    }
+
+    /// Adds one element and closes it with a full stop, unless it
+    /// already ends in a mark that closes a sentence: a title that is
+    /// a question keeps its question mark and gains nothing (3.6.1).
+    fn element(&mut self, element: &Citation) {
+        if element.is_empty() {
+            return;
+        }
+        if !self.out.is_empty() {
+            self.out.push(" ");
+        }
+        self.out.append(element);
+        if !closes_a_sentence(element) {
+            self.out.push(".");
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        let mut element = Citation::new();
+        element.push(text);
+        self.element(&element);
+    }
+
+    fn optional(&mut self, text: Option<String>) {
+        if let Some(text) = text {
+            self.text(&text);
+        }
+    }
+}
+
+/// Whether the text already ends as a sentence does, counting a closing
+/// quotation mark after the full stop.
+fn closes_a_sentence(element: &Citation) -> bool {
+    let text = element.plain();
+    let mut end = text.chars().rev();
+    match end.next() {
+        Some('.' | '?' | '!') => true,
+        Some('"' | '”') => matches!(end.next(), Some('.' | '?' | '!')),
+        _ => false,
+    }
+}
+
+fn people(work: &WorkDetails, role: Role) -> Vec<&PersonName> {
+    work.contributors
+        .iter()
+        .filter(|c| c.role == role)
+        .map(|c| &c.name)
+        .collect()
+}
+
+/// The title with its subtitle after a colon. A title that ends in a
+/// question or exclamation mark takes no colon after it.
+fn full_title(work: &WorkDetails) -> String {
+    let title = work.title.as_str();
+    match &work.subtitle {
+        Some(subtitle) if title.ends_with(['?', '!']) => format!("{title} {subtitle}"),
+        Some(subtitle) => format!("{title}: {subtitle}"),
+        None => title.to_owned(),
+    }
+}
+
+/// A title of something published on its own, in italics (3.6.2).
+fn italic_title(text: &str) -> Citation {
+    let mut title = Citation::new();
+    title.push_italic(text);
+    title
+}
+
+/// A title of something published inside a larger work, in quotation
+/// marks, with the closing full stop inside them (3.6.3). Quotation
+/// marks within it become single ones (3.6.4).
+fn quoted_title(text: &str) -> Citation {
+    let inner: String = text
+        .chars()
+        .map(|c| match c {
+            '"' => '\'',
+            '“' => '‘',
+            '”' => '’',
+            other => other,
+        })
+        .collect();
+    let mut title = Citation::new();
+    title.push("\"");
+    title.push(&inner);
+    if !inner.ends_with(['.', '?', '!']) {
+        title.push(".");
+    }
+    title.push("\"");
+    title
+}
+
+/// "Trans. Tom Hale", "Ed. Ann Lee and Cy Lund": a role and those who
+/// held it, in reading order.
+fn credit(label: &str, who: &[&PersonName]) -> Option<String> {
+    if who.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = who.iter().map(|name| names::natural(name)).collect();
+    Some(format!("{label} {}", names::series(&listed)))
+}
+
+/// The roles credited after a title, each with its abbreviation.
+const AFTER_TITLE: &[(Role, &str)] = &[
+    (Role::Editor, "Ed."),
+    (Role::Translator, "Trans."),
+    (Role::Illustrator, "Illus."),
+    (Role::Introduction, "Introd."),
+    (Role::Narrator, "Narr."),
+    (Role::Director, "Dir."),
+    (Role::Performer, "Perf."),
+];
+
+/// The credits for `roles`, in the order each role first appears on
+/// the work, which is the order of its title page.
+fn credits(entry: &mut Entry, work: &WorkDetails, roles: &[Role]) {
+    let mut done: Vec<Role> = Vec::new();
+    for contributor in &work.contributors {
+        let role = contributor.role;
+        if !roles.contains(&role) || done.contains(&role) {
+            continue;
+        }
+        done.push(role);
+        if let Some((_, label)) = AFTER_TITLE.iter().find(|(r, _)| *r == role) {
+            entry.optional(credit(label, &people(work, role)));
+        }
+    }
+}
+
+/// Who an entry is filed under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Filed<'a> {
+    pub people: Vec<&'a PersonName>,
+    /// Whether they are the editors of a collection with no author,
+    /// and so are marked as editors and not credited again after the
+    /// title.
+    pub as_editors: bool,
+}
+
+/// The people an entry opens with (5.5.2, 5.5.4): its authors, or for
+/// a book with no author its editors (5.5.3). With neither, and for a
+/// film or a performance always, the entry opens with its title
+/// (5.5.9).
+pub(super) fn filed_under(work: &WorkDetails) -> Option<Filed<'_>> {
+    if matches!(work.work_type, WorkType::Film | WorkType::Performance) {
+        return None;
+    }
+    let authors = people(work, Role::Author);
+    if !authors.is_empty() {
+        return Some(Filed {
+            people: authors,
+            as_editors: false,
+        });
+    }
+    let editors = people(work, Role::Editor);
+    if work.work_type == WorkType::Book && !editors.is_empty() {
+        return Some(Filed {
+            people: editors,
+            as_editors: true,
+        });
+    }
+    None
+}
+
+/// Writes the element an entry opens with, and says whether it named
+/// the editors. In a list, an entry by exactly the people of the entry
+/// above it gives three hyphens in place of their names (5.3.4).
+fn lead(entry: &mut Entry, work: &WorkDetails, repeated: bool) -> bool {
+    let Some(filed) = filed_under(work) else {
+        return false;
+    };
+    let who = if repeated {
+        "---".to_owned()
+    } else {
+        names::leading(&filed.people, true)
+    };
+    if filed.as_editors {
+        let mark = if filed.people.len() == 1 {
+            "ed."
+        } else {
+            "eds."
+        };
+        entry.text(&format!("{who}, {mark}"));
+    } else {
+        entry.text(&who);
+    }
+    filed.as_editors
+}
+
+/// "2nd ed.", "Rev. ed." (5.5.13). What is stored may be the whole
+/// statement or only the number or word.
+fn edition(work: &WorkDetails) -> Option<String> {
+    let stated = work.edition_statement.as_ref()?.as_str();
+    if stated.to_lowercase().contains("ed.") {
+        return Some(stated.to_owned());
+    }
+    let short = match stated.to_lowercase().as_str() {
+        "revised" => "Rev.",
+        "abridged" => "Abr.",
+        "enlarged" => "Enl.",
+        _ => stated,
+    };
+    Some(format!("{short} ed."))
+}
+
+/// "Vol. 2" (5.5.14).
+fn volume(work: &WorkDetails) -> Option<String> {
+    let stated = work.volume.as_ref()?.as_str();
+    if stated.to_lowercase().starts_with("vol") {
+        Some(stated.to_owned())
+    } else {
+        Some(format!("Vol. {stated}"))
+    }
+}
+
+/// The publisher as cited: the short form the owner recorded, or the
+/// printed name shortened as far as a rule can (7.5).
+fn publisher_name(work: &WorkDetails) -> Option<String> {
+    match (&work.publisher_short, &work.publisher) {
+        (Some(short), _) => Some(short.to_string()),
+        (None, Some(printed)) => Some(publisher::shorten(printed.as_str())),
+        (None, None) => None,
+    }
+}
+
+fn year(work: &WorkDetails) -> Option<String> {
+    work.publication_date.map(|date| date.year().to_string())
+}
+
+/// "Boston: Harbor, 2019", with the handbook's stand-ins for whatever
+/// the book does not say (5.5.24): "N.p." for no place, "n.p." for no
+/// publisher, "n.d." for no date.
+fn imprint(work: &WorkDetails) -> String {
+    let city = work.publication_city.as_ref().map(ToString::to_string);
+    format!(
+        "{}: {}, {}",
+        city.as_deref().unwrap_or("N.p."),
+        publisher_name(work).as_deref().unwrap_or("n.p."),
+        year(work).as_deref().unwrap_or("n.d.")
+    )
+}
+
+/// "Harbor, 2019": who issued a film or a recording, and when. These
+/// give no city (5.7.2, 5.7.3).
+fn issuer(work: &WorkDetails) -> String {
+    match (publisher_name(work), year(work)) {
+        (Some(who), Some(when)) => format!("{who}, {when}"),
+        (Some(who), None) => format!("{who}, n.d."),
+        (None, Some(when)) => when,
+        (None, None) => "n.d.".to_owned(),
+    }
+}
+
+/// The medium of publication, which every entry names (5.5.1). What
+/// the owner recorded comes first. Anything read on the web says so.
+/// Otherwise it follows from the kind of work and the form it took.
+fn medium(work: &WorkDetails) -> String {
+    if let Some(recorded) = &work.medium {
+        return recorded.to_string();
+    }
+    if work.accessed_on.is_some() {
+        return "Web".to_owned();
+    }
+    match work.work_type {
+        WorkType::Film => "Film",
+        WorkType::Performance => "Performance",
+        WorkType::Television => "Television",
+        WorkType::Web => "Web",
+        WorkType::Recording => "CD",
+        _ => match work.format {
+            Format::Print => "Print",
+            // A file whose type is not known (5.7.18).
+            Format::Ebook | Format::Audiobook => "Digital file",
+        },
+    }
+    .to_owned()
+}
+
+/// The medium, then for anything read on the web the day it was read
+/// (5.6.1), then a series the work belongs to (5.5.15).
+fn close(entry: &mut Entry, work: &WorkDetails) {
+    entry.text(&medium(work));
+    if let Some(day) = work.accessed_on {
+        entry.text(&dates::full(day));
+    }
+    entry.optional(work.series.as_ref().map(ToString::to_string));
+}
+
+/// A book (5.5).
+fn book(work: &WorkDetails, repeated: bool) -> Citation {
+    let mut entry = Entry::new();
+    let editors_lead = lead(&mut entry, work, repeated);
+    entry.element(&italic_title(&full_title(work)));
+    // A book published again gives its first year after the title
+    // (5.5.16).
+    let reissued = work
+        .original_publication_year
+        .filter(|first| Some(first.to_string()) != year(work));
+    entry.optional(reissued.map(|first| first.to_string()));
+    let mut roles = vec![
+        Role::Translator,
+        Role::Illustrator,
+        Role::Introduction,
+        Role::Narrator,
+        Role::Director,
+        Role::Performer,
+    ];
+    if !editors_lead {
+        roles.push(Role::Editor);
+    }
+    credits(&mut entry, work, &roles);
+    entry.optional(edition(work));
+    entry.optional(volume(work));
+    if work.format == Format::Audiobook {
+        // Cited as a sound recording (5.7.2), which gives no city.
+        entry.text(&issuer(work));
+    } else {
+        entry.text(&imprint(work));
+    }
+    close(&mut entry, work);
+    entry.out
+}
+
+/// A work inside a book: an essay, a story, a poem in an anthology or
+/// a collection (5.5.6). Its own translator follows its title; the
+/// collection's editor follows the collection's.
+fn in_collection(work: &WorkDetails, repeated: bool) -> Citation {
+    let mut entry = Entry::new();
+    lead(&mut entry, work, repeated);
+    entry.element(&quoted_title(&full_title(work)));
+    credits(&mut entry, work, &[Role::Translator]);
+    if let Some(collection) = &work.container_title {
+        entry.element(&italic_title(collection.as_str()));
+    }
+    credits(
+        &mut entry,
+        work,
+        &[
+            Role::Editor,
+            Role::Illustrator,
+            Role::Introduction,
+            Role::Narrator,
+        ],
+    );
+    entry.optional(edition(work));
+    entry.optional(volume(work));
+    entry.text(&imprint(work));
+    // The pages the work takes up; "N. pag." when it has none.
+    let pages = work.location.as_ref().map(ToString::to_string);
+    if work.format == Format::Print {
+        entry.text(pages.as_deref().unwrap_or("N. pag."));
+    } else {
+        entry.optional(pages);
+    }
+    close(&mut entry, work);
+    entry.out
+}
+
+/// An article in a periodical (5.4). A scholarly journal is cited by
+/// volume and issue with its year in parentheses (5.4.2); a magazine
+/// or a newspaper by its date alone (5.4.5, 5.4.6). Which one this is
+/// shows in whether a volume number was recorded.
+fn article(work: &WorkDetails, repeated: bool) -> Citation {
+    let mut entry = Entry::new();
+    lead(&mut entry, work, repeated);
+    entry.element(&quoted_title(&full_title(work)));
+    credits(&mut entry, work, &[Role::Translator]);
+
+    let mut issue = Citation::new();
+    if let Some(periodical) = &work.container_title {
+        issue.push_italic(periodical.as_str());
+    }
+    let date = work.publication_date;
+    match &work.container_number {
+        Some(number) => {
+            let year = date.map_or("n.d.".to_owned(), |d| d.year().to_string());
+            issue.push(&format!(" {number} ({year})"));
+        }
+        None => {
+            let date = date.map_or("n.d.".to_owned(), dates::partial);
+            issue.push(&format!(" {date}"));
+        }
+    }
+    // Pages follow a colon; with none, "n. pag." takes their place.
+    let pages = work.location.as_ref().map(ToString::to_string);
+    issue.push(&format!(": {}", pages.as_deref().unwrap_or("n. pag.")));
+    entry.element(&issue);
+    close(&mut entry, work);
+    entry.out
+}
+
+/// A page or a whole site on the web (5.6.2): the page in quotation
+/// marks and the site in italics, or the site alone; then who
+/// publishes the site and when the page was posted, with the
+/// handbook's stand-ins for what the site does not say.
+fn web(work: &WorkDetails, repeated: bool) -> Citation {
+    let mut entry = Entry::new();
+    lead(&mut entry, work, repeated);
+    match &work.container_title {
+        Some(site) => {
+            entry.element(&quoted_title(&full_title(work)));
+            entry.element(&italic_title(site.as_str()));
+        }
+        None => entry.element(&italic_title(&full_title(work))),
+    }
+    credits(&mut entry, work, &[Role::Editor, Role::Translator]);
+    let sponsor = publisher_name(work);
+    let posted = work.publication_date.map(dates::partial);
+    entry.text(&format!(
+        "{}, {}",
+        sponsor.as_deref().unwrap_or("N.p."),
+        posted.as_deref().unwrap_or("n.d.")
+    ));
+    close(&mut entry, work);
+    entry.out
+}
+
+/// A film or a video recording (5.7.3): title first, then its
+/// director and performers, its distributor, and its year.
+fn film(work: &WorkDetails) -> Citation {
+    let mut entry = Entry::new();
+    entry.element(&italic_title(&full_title(work)));
+    entry.optional(credit("Screenplay by", &people(work, Role::Author)));
+    credits(
+        &mut entry,
+        work,
+        &[Role::Director, Role::Performer, Role::Narrator],
+    );
+    entry.text(&issuer(work));
+    close(&mut entry, work);
+    entry.out
+}
+
+/// A live performance (5.7.4): title, who wrote, directed, and
+/// performed it, then where and on what day it was seen.
+fn performance(work: &WorkDetails) -> Citation {
+    let mut entry = Entry::new();
+    entry.element(&italic_title(&full_title(work)));
+    entry.optional(credit("By", &people(work, Role::Author)));
+    credits(&mut entry, work, &[Role::Director, Role::Performer]);
+    let venue = work.location.as_ref().map(ToString::to_string);
+    let city = work.publication_city.as_ref().map(ToString::to_string);
+    let place: Vec<String> = [venue, city].into_iter().flatten().collect();
+    if !place.is_empty() {
+        entry.text(&place.join(", "));
+    }
+    entry.optional(work.publication_date.map(dates::partial));
+    close(&mut entry, work);
+    entry.out
+}
+
+/// A plain shape for the kinds of work that have no rules of their
+/// own here yet: whoever made it, its title, the larger work it was
+/// part of, its other credits, who issued it and when, its medium.
+fn generic(work: &WorkDetails, repeated: bool) -> Citation {
+    let mut entry = Entry::new();
+    lead(&mut entry, work, repeated);
+    match &work.container_title {
+        Some(whole) => {
+            entry.element(&quoted_title(&full_title(work)));
+            entry.element(&italic_title(whole.as_str()));
+        }
+        None => entry.element(&italic_title(&full_title(work))),
+    }
+    credits(
+        &mut entry,
+        work,
+        &[
+            Role::Editor,
+            Role::Translator,
+            Role::Narrator,
+            Role::Director,
+            Role::Performer,
+        ],
+    );
+    let who = publisher_name(work);
+    let when = work.publication_date.map(dates::partial);
+    let issued: Vec<String> = [who, when].into_iter().flatten().collect();
+    if !issued.is_empty() {
+        entry.text(&issued.join(", "));
+    }
+    close(&mut entry, work);
+    entry.out
+}
+
+/// The entry for one work. `repeated` says it stands in a list
+/// directly below another entry by exactly the same people.
+pub(super) fn cite(work: &WorkDetails, repeated: bool) -> Citation {
+    match work.work_type {
+        WorkType::Book => book(work, repeated),
+        WorkType::Essay | WorkType::Story | WorkType::Poem => in_collection(work, repeated),
+        WorkType::Article => article(work, repeated),
+        WorkType::Web => web(work, repeated),
+        WorkType::Film => film(work),
+        WorkType::Performance => performance(work),
+        WorkType::Television | WorkType::Recording | WorkType::Other => generic(work, repeated),
+    }
+}
