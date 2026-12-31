@@ -520,3 +520,31 @@ fn an_audiobook_narrated_by_its_author() {
             .contains("no author is named")
     );
 }
+
+#[test]
+fn a_missing_comma_or_stop_among_the_names_is_not_read_past() {
+    for entry in [
+        // No comma between two makers, and a stop where a comma belongs.
+        "Okafor, Ada (w) Ben Reyes (a). *Tide*. Boston: Harbor, 2019. Print.",
+        "Okafor, Ada (w). Ben Reyes (a). *Tide*. Boston: Harbor, 2019. Print.",
+        // A year run on to a translator's name.
+        "Varga, Ilse. *Tide*. Trans. T.R. Hale, 1974. Boston: Harbor, 2019. Print.",
+        "Varga, Ilse 1950. *Tide*. Boston: Harbor, 2019. Print.",
+    ] {
+        let said = refused(entry);
+        assert!(
+            said.contains("not a name") || said.contains("marks"),
+            "{entry}\n  said: {said}"
+        );
+    }
+    // An edition run on to the place.
+    assert!(
+        refused("Okafor, Ada. *Tide*. Deluxe ed., Boston: Harbor, 2019. Print.")
+            .contains("not plainly a place")
+    );
+    // A region after the place is part of the place.
+    assert_eq!(
+        round("Okafor, Ada. *Tide*. Lakeland, DC: Harbor, 2019. Print."),
+        "Okafor, Ada. *Tide*. Lakeland, DC: Harbor, 2019. Print."
+    );
+}

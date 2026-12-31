@@ -188,6 +188,21 @@ fn year(text: &str) -> Option<Year> {
         .flatten()
 }
 
+/// Refuses text that cannot be a name: a year, a bracket, a colon.
+/// These are what is left when a comma or a full stop is missing
+/// between two names, or between a name and what follows it.
+fn plainly_a_name(text: &str) -> Result<(), Unread> {
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_ascii_digit() || "()[]:;“”\"".contains(c))
+    {
+        Err("something among the names that is not a name")
+    } else {
+        Ok(())
+    }
+}
+
 /// A name written in the usual order, given names then family name.
 /// Which word starts the family name cannot be told from the name
 /// alone ("Ursula K. Le Guin"), so a name already seen written family
@@ -195,6 +210,7 @@ fn year(text: &str) -> Option<Year> {
 /// family name.
 fn natural(text: &str, known: &Known) -> Result<PersonName, Unread> {
     let text = text.trim();
+    plainly_a_name(text)?;
     if let Some(name) = known.get(text) {
         return Ok(name.clone());
     }
@@ -303,6 +319,10 @@ fn read_opening(text: &str, above: Option<&Opening>, known: &Known) -> Result<Op
     } else if others.is_empty() {
         // One name with no comma: a single name or an organisation.
         let (name, marks) = with_marks(first)?;
+        // A single name may hold a digit ("qntm2"), but not a bracket.
+        if name.contains(['(', ')']) {
+            return Err("something among the names that is not a name");
+        }
         people.push((PersonName::Literal(line(name)?), marks));
         rest = others;
     } else if first.contains('(') {
@@ -317,6 +337,8 @@ fn read_opening(text: &str, above: Option<&Opening>, known: &Known) -> Result<Op
             }
             _ => None,
         };
+        plainly_a_name(first)?;
+        plainly_a_name(given)?;
         let name = PersonName::Personal {
             family: line(first)?,
             given: Some(line(given)?),
@@ -434,7 +456,12 @@ fn imprint(work: &mut WorkDetails, text: &str) -> Result<(), Unread> {
     let (publisher, when) = rest
         .rsplit_once(", ")
         .ok_or("a publisher with no year after it")?;
-    if city.chars().any(|c| c.is_ascii_digit()) || city.contains(['(', ')']) {
+    // A comma in a place is followed by a short region ("Washington,
+    // DC"); anything longer is two things run together.
+    let region_too_long = city
+        .rsplit_once(", ")
+        .is_some_and(|(_, region)| region.chars().count() > 4);
+    if city.chars().any(|c| c.is_ascii_digit()) || city.contains(['(', ')']) || region_too_long {
         return Err("a place of publication that is not plainly a place");
     }
     if city != "N.p." {
