@@ -13,6 +13,8 @@ use crate::{Error, Timestamp};
 use migrate::{MIGRATIONS, Migration};
 
 mod backup;
+#[cfg(test)]
+mod crash_tests;
 mod migrate;
 mod records;
 #[cfg(test)]
