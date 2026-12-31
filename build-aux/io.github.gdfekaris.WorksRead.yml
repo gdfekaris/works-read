@@ -31,6 +31,12 @@ modules:
       - for size in 16 32 48 64 128 256 512; do install -Dm644
         data/icons/hicolor/${size}x${size}/apps/io.github.gdfekaris.WorksRead.png
         -t /app/share/icons/hicolor/${size}x${size}/apps/ || exit 1; done
+      # The faces the citations and headings are set in, found by
+      # fontconfig under /app/share/fonts, and their licences.
+      - install -Dm644 data/fonts/EBGaramond.ttf data/fonts/EBGaramond-Italic.ttf
+        data/fonts/Cinzel.ttf -t /app/share/fonts/works-read/
+      - install -Dm644 data/fonts/EBGaramond-OFL.txt data/fonts/Cinzel-OFL.txt
+        -t /app/share/licenses/works-read/
     sources:
       - type: dir
         path: ..

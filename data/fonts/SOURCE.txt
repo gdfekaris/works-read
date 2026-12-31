@@ -1,0 +1,8 @@
+Fonts shipped with the app, under the SIL Open Font License 1.1 (see the
+OFL files here). Taken unchanged, apart from their file names, from
+https://github.com/google/fonts at ofl/ebgaramond (commit f8c1d3d6cc75)
+and ofl/cinzel (commit c64935d1d8d5). SHA-256:
+
+f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34  Cinzel.ttf
+bba2c4499c93c9612b90b9825d32b07da52fce2fe57562a1eb6b833553f93c4e  EBGaramond-Italic.ttf
+ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027  EBGaramond.ttf

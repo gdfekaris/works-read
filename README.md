@@ -313,3 +313,8 @@ rather than in a public issue.
 ## License
 
 MIT. See `LICENSE`.
+
+The app ships two typefaces, EB Garamond and Cinzel, under the SIL Open
+Font License 1.1. The font files, their licences, and where they came
+from are in `data/fonts`. The icon's drawings are in `data/icons`; the
+PNG files beside them are rendered from those with `rsvg-convert`.

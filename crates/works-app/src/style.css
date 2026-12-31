@@ -51,23 +51,24 @@ listview.entries > row:selected {
   background-color: color-mix(in srgb, var(--accent-bg-color) 20%, transparent);
 }
 
-/* A citation is set as in a printed list of works. The faces are ones
-   the runtime has; none is shipped with the app. */
+/* A citation is set as in a printed list of works. The first face is
+   shipped with the app; the others are the runtime's, for a build
+   that is run without it. */
 .citation {
-  font-family: "Liberation Serif", "DejaVu Serif", serif;
-  font-size: 1.14em;
+  font-family: "EB Garamond", "Liberation Serif", "DejaVu Serif", serif;
+  font-size: 1.26em;
 }
 
 .details-citation {
-  font-size: 1.3em;
+  font-size: 1.42em;
 }
 
 /* A heading over a stretch of the list, cut like an inscription. */
 .list-heading {
-  font-family: "Liberation Serif", "DejaVu Serif", serif;
-  font-size: 1.05em;
+  font-family: "Cinzel", "Liberation Serif", "DejaVu Serif", serif;
+  font-size: 0.98em;
   font-weight: 700;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
   margin-top: 20px;
   margin-bottom: 6px;
