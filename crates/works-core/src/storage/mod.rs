@@ -10,6 +10,9 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::Error;
 use crate::paths::DataDir;
+use migrate::{MIGRATIONS, Migration};
+
+mod migrate;
 
 /// Marks a SQLite file as a works-read reading list ("WKRD"), so the
 /// app never touches a database that belongs to something else.
@@ -31,13 +34,34 @@ impl Database {
     /// Opens the reading list in `dir`, making it if it is not there.
     pub fn open(dir: &DataDir) -> Result<Self, Error> {
         let conn = open_file(&dir.database())?;
-        Ok(Self { conn })
+        Self::prepare(conn)
     }
 
     /// A new, empty reading list held only in memory.
     pub fn open_in_memory() -> Result<Self, Error> {
-        let conn = harden(Connection::open_in_memory()?)?;
+        Self::prepare(harden(Connection::open_in_memory()?)?)
+    }
+
+    /// Checks the schema is what this build expects for the version the
+    /// file records, upgrades it, and checks again.
+    fn prepare(mut conn: Connection) -> Result<Self, Error> {
+        // Before any upgrade: a trigger slipped into the file would
+        // otherwise fire on the upgrade's own statements.
+        let stored = migrate::version(&conn)?;
+        if let Some(known) = usize::try_from(stored)
+            .ok()
+            .and_then(|n| MIGRATIONS.get(..n))
+        {
+            verify_schema(&conn, known)?;
+        }
+        migrate::run(&mut conn, MIGRATIONS)?;
+        verify_schema(&conn, MIGRATIONS)?;
         Ok(Self { conn })
+    }
+
+    /// The schema version the reading list is at.
+    pub fn schema_version(&self) -> Result<u32, Error> {
+        migrate::version(&self.conn)
     }
 
     /// Runs SQLite's full check of the file and of every reference
@@ -58,6 +82,36 @@ pub(crate) fn check(conn: &Connection) -> Result<(), Error> {
         Ok(())
     } else {
         Err(Error::Damaged)
+    }
+}
+
+/// One entry of the schema: its type, name, table, and defining SQL.
+type SchemaEntry = (String, String, String, Option<String>);
+
+fn read_schema(conn: &Connection) -> Result<Vec<SchemaEntry>, Error> {
+    // The sqlite_stat tables hold only the query planner's statistics.
+    let mut stmt = conn.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema
+         WHERE name NOT LIKE 'sqlite_stat%'
+         ORDER BY type, name",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Refuses a database whose schema differs in any way from the one
+/// `migrations` build: an added trigger or view, a loosened rule. Such
+/// a file was changed outside the app, and the app's guarantees about
+/// what it holds no longer stand.
+fn verify_schema(conn: &Connection, migrations: &[Migration]) -> Result<(), Error> {
+    let mut reference = harden(Connection::open_in_memory()?)?;
+    migrate::run(&mut reference, migrations)?;
+    if read_schema(conn)? == read_schema(&reference)? {
+        Ok(())
+    } else {
+        Err(Error::UnexpectedSchema)
     }
 }
 
@@ -238,6 +292,121 @@ pub(crate) mod tests {
                 .is_err()
         );
         drop(db);
+        std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn a_new_database_has_the_expected_schema() {
+        // The schema as one text, kept beside the migrations so that a
+        // change to it is seen in review as a change to this file.
+        let db = Database::open_in_memory().unwrap();
+        let mut text = String::new();
+        for (_, _, _, sql) in read_schema(&db.conn).unwrap() {
+            if let Some(sql) = sql {
+                text.push_str(&sql);
+                text.push_str(";\n\n");
+            }
+        }
+        if std::env::var_os("WORKS_WRITE_EXPECTED_SCHEMA").is_some() {
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/storage/expected_schema.sql"
+            );
+            std::fs::write(path, &text).unwrap();
+        }
+        assert_eq!(text, include_str!("expected_schema.sql"));
+        assert_eq!(db.schema_version().unwrap(), 1);
+    }
+
+    #[test]
+    fn every_table_is_strict() {
+        let db = Database::open_in_memory().unwrap();
+        let loose: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_list
+                 WHERE schema = 'main' AND type = 'table' AND strict = 0
+                   AND name NOT LIKE 'sqlite_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(loose, 0);
+    }
+
+    #[test]
+    fn the_schema_refuses_what_the_types_refuse() {
+        let db = Database::open_in_memory().unwrap();
+        let refused = |sql: &str| assert!(db.conn.execute_batch(sql).is_err(), "{sql}");
+        db.conn
+            .execute_batch(
+                "INSERT INTO work (id, uuid, title, created_at, updated_at) VALUES
+                 (1, '00000000-0000-4000-8000-000000000001', 'T', 'now', 'now')",
+            )
+            .unwrap();
+        refused("UPDATE work SET work_type = 'scroll'");
+        refused("UPDATE work SET format = 'tablet'");
+        refused("UPDATE work SET title = ''");
+        refused("UPDATE work SET isbn13 = '97803064061'");
+        refused("UPDATE work SET isbn13 = '978030640615X'");
+        refused("UPDATE work SET publication_year = 0");
+        refused("UPDATE work SET page_count = 0");
+        refused("UPDATE work SET needs_review = 2");
+        refused("UPDATE work SET page_count = 'many'");
+        let reading = "INSERT INTO reading (uuid, work_id, year_read, finished_on, rating, created_at, updated_at) VALUES ('00000000-0000-4000-8000-000000000002', ";
+        refused(&format!(
+            "{reading} 1, 2026, '2025-12-31', NULL, 'now', 'now')"
+        ));
+        refused(&format!(
+            "{reading} 1, 2026, '2026-1-5', NULL, 'now', 'now')"
+        ));
+        refused(&format!("{reading} 1, 2026, NULL, 6, 'now', 'now')"));
+        refused(&format!("{reading} 9, 2026, NULL, NULL, 'now', 'now')"));
+        db.conn
+            .execute_batch(&format!(
+                "{reading} 1, 2026, '2026-12-30', 5, 'now', 'now')"
+            ))
+            .unwrap();
+        refused(
+            "INSERT INTO person (uuid, sort_key) VALUES ('00000000-0000-4000-8000-000000000003', 'x')",
+        );
+        refused(
+            "INSERT INTO person (uuid, family_name, literal_name, sort_key) VALUES ('00000000-0000-4000-8000-000000000003', 'A', 'B', 'x')",
+        );
+        refused(
+            "INSERT INTO person (uuid, literal_name, given_names, sort_key) VALUES ('00000000-0000-4000-8000-000000000003', 'A', 'B', 'x')",
+        );
+    }
+
+    #[test]
+    fn a_database_changed_outside_the_app_is_refused() {
+        let dir = temp_data("db-tampered");
+        drop(Database::open(&dir).unwrap());
+        {
+            let conn = Connection::open(dir.database()).unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER quiet AFTER INSERT ON reading BEGIN
+                     DELETE FROM legacy_entry;
+                 END",
+            )
+            .unwrap();
+        }
+        assert!(matches!(Database::open(&dir), Err(Error::UnexpectedSchema)));
+        std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn a_database_from_a_newer_app_is_refused() {
+        let dir = temp_data("db-newer");
+        drop(Database::open(&dir).unwrap());
+        {
+            let conn = Connection::open(dir.database()).unwrap();
+            conn.pragma_update(None, "user_version", 99).unwrap();
+        }
+        assert!(matches!(
+            Database::open(&dir),
+            Err(Error::NewerDatabase { found: 99, .. })
+        ));
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 

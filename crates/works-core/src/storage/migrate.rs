@@ -1,0 +1,164 @@
+//! The schema's history, applied in order.
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use super::APPLICATION_ID;
+use crate::Error;
+
+/// One numbered step in the schema's history.
+pub(crate) struct Migration {
+    pub version: u32,
+    pub sql: &'static str,
+}
+
+/// Every schema change, in order. A step may be reshaped until the
+/// owner's real data first enters a database built with it. From then
+/// on it is never edited, reordered, or removed, only followed by a new
+/// one.
+pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    sql: include_str!("migrations/0001_initial.sql"),
+}];
+
+/// The newest schema version this build knows.
+pub(crate) fn latest(migrations: &[Migration]) -> u32 {
+    migrations.last().map_or(0, |m| m.version)
+}
+
+/// The schema version a database records in its header; 0 for a new
+/// file.
+pub(crate) fn version(conn: &Connection) -> Result<u32, Error> {
+    let stored: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    u32::try_from(stored).map_err(|_| Error::Damaged)
+}
+
+/// Brings the schema up to the newest step in `migrations`.
+///
+/// Each step runs in a transaction of its own together with the change
+/// of version number, so a failure leaves the database at the last step
+/// that finished, never between two. A database newer than this build
+/// knows is refused untouched.
+pub(crate) fn run(conn: &mut Connection, migrations: &[Migration]) -> Result<(), Error> {
+    debug_assert!(
+        migrations
+            .iter()
+            .enumerate()
+            .all(|(i, m)| usize::try_from(m.version) == Ok(i + 1)),
+        "migrations must be numbered 1, 2, 3, ... with no gaps"
+    );
+    let current = version(conn)?;
+    if current > latest(migrations) {
+        return Err(Error::NewerDatabase {
+            found: current,
+            supported: latest(migrations),
+        });
+    }
+    for migration in migrations.iter().filter(|m| m.version > current) {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if migration.version == 1 {
+            tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+        }
+        tx.execute_batch(migration.sql)?;
+        tx.pragma_update(None, "user_version", migration.version)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::harden;
+
+    fn fresh() -> Connection {
+        harden(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    const TWO: &[Migration] = &[
+        Migration {
+            version: 1,
+            sql: "CREATE TABLE a (n INTEGER) STRICT;",
+        },
+        Migration {
+            version: 2,
+            sql: "CREATE TABLE b (n INTEGER) STRICT;",
+        },
+    ];
+
+    fn tables(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_empty_file_is_brought_to_the_newest_version() {
+        let mut conn = fresh();
+        assert_eq!(version(&conn).unwrap(), 0);
+        run(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(version(&conn).unwrap(), latest(MIGRATIONS));
+        let app_id: i32 = conn
+            .pragma_query_value(None, "application_id", |r| r.get(0))
+            .unwrap();
+        assert_eq!(app_id, APPLICATION_ID);
+        crate::storage::check(&conn).unwrap();
+    }
+
+    #[test]
+    fn running_again_changes_nothing() {
+        let mut conn = fresh();
+        run(&mut conn, MIGRATIONS).unwrap();
+        let before = tables(&conn);
+        run(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(tables(&conn), before);
+    }
+
+    #[test]
+    fn an_older_database_gains_only_the_later_steps() {
+        let mut conn = fresh();
+        run(&mut conn, &TWO[..1]).unwrap();
+        conn.execute("INSERT INTO a (n) VALUES (7)", []).unwrap();
+        run(&mut conn, TWO).unwrap();
+        assert_eq!(version(&conn).unwrap(), 2);
+        assert_eq!(tables(&conn), ["a", "b"]);
+        let kept: i64 = conn.query_row("SELECT n FROM a", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, 7);
+    }
+
+    #[test]
+    fn a_newer_database_is_refused_untouched() {
+        let mut conn = fresh();
+        run(&mut conn, TWO).unwrap();
+        let refused = run(&mut conn, &TWO[..1]);
+        assert!(matches!(
+            refused,
+            Err(Error::NewerDatabase {
+                found: 2,
+                supported: 1
+            })
+        ));
+        assert_eq!(tables(&conn), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_step_that_fails_leaves_the_last_good_version() {
+        const BROKEN: &[Migration] = &[
+            Migration {
+                version: 1,
+                sql: "CREATE TABLE a (n INTEGER) STRICT;",
+            },
+            Migration {
+                version: 2,
+                sql: "CREATE TABLE b (n INTEGER) STRICT; CREATE TABLE a (again INTEGER);",
+            },
+        ];
+        let mut conn = fresh();
+        assert!(run(&mut conn, BROKEN).is_err());
+        assert_eq!(version(&conn).unwrap(), 1);
+        assert_eq!(tables(&conn), ["a"]);
+    }
+}

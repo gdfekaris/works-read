@@ -22,6 +22,12 @@ pub enum Error {
     NotOurs,
     /// SQLite's own checks found the file damaged.
     Damaged,
+    /// The reading list was last written by a newer version of the app.
+    /// Opening it with this one could lose what the newer one added.
+    NewerDatabase { found: u32, supported: u32 },
+    /// The file's tables, indexes, or triggers are not the ones the app
+    /// makes, so something else has changed it.
+    UnexpectedSchema,
 }
 
 impl Error {
@@ -48,6 +54,12 @@ impl Error {
                 Some("Close the other window or wait for the other command, then try again.")
             }
             Self::Damaged => Some("Restore the newest file from the backups folder."),
+            Self::NewerDatabase { .. } => {
+                Some("Update works-read, then open the reading list again.")
+            }
+            Self::UnexpectedSchema => Some(
+                "Restore the newest file from the backups folder, or export from a copy you trust.",
+            ),
             Self::Database(_) | Self::NotOurs => None,
         }
     }
@@ -81,6 +93,13 @@ impl fmt::Display for Error {
             Self::InUse => f.write_str("The reading list is already open somewhere else."),
             Self::NotOurs => f.write_str("That file is not a works-read reading list."),
             Self::Damaged => f.write_str("The reading list's file is damaged."),
+            Self::NewerDatabase { found, supported } => write!(
+                f,
+                "The reading list was written by a newer works-read (its format is version {found}; this app knows up to {supported})."
+            ),
+            Self::UnexpectedSchema => f.write_str(
+                "The reading list's file has been changed by something other than works-read, so the app will not open it.",
+            ),
         }
     }
 }
@@ -90,7 +109,11 @@ impl std::error::Error for Error {
         match self {
             Self::File { source, .. } => Some(source),
             Self::Database(e) => Some(e),
-            Self::InUse | Self::NotOurs | Self::Damaged => None,
+            Self::InUse
+            | Self::NotOurs
+            | Self::Damaged
+            | Self::NewerDatabase { .. }
+            | Self::UnexpectedSchema => None,
         }
     }
 }
