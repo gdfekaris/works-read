@@ -1,0 +1,95 @@
+//! works-read desktop application.
+
+#![forbid(unsafe_code)]
+
+mod app;
+
+use std::path::Path;
+use std::time::SystemTime;
+
+use works_core::log::{Level, Limits, Log};
+use works_core::paths::DataDir;
+use works_sandbox::Enforced;
+
+const APP_ID: &str = "io.github.gdfekaris.WorksRead";
+/// The reading list's folder inside the app's data folder.
+const FOLDER: &str = "works-read";
+
+fn main() {
+    let (protections, start) = restrict_self();
+    relm4::RelmApp::new(APP_ID).run::<app::App>(app::Init { protections, start });
+}
+
+/// Makes the app's folders, then locks the app down before GTK or
+/// anything else starts a thread or opens a socket, since threads
+/// already running would escape the file limits. From then on it changes
+/// files only in its own folders and connects over TCP only to port 443.
+/// The Flatpak sandbox already keeps it from the owner's files, so if an
+/// unusual kernel refuses a restriction, the app says so and carries on.
+fn restrict_self() -> (app::Protections, app::Start) {
+    use gtk::glib;
+    // In the Flatpak these three are the app's alone. GTK and the
+    // libraries under it keep their own files there too (font and shader
+    // caches, settings), so each is writable as a whole, and the reading
+    // list lives in a folder of its own inside the first.
+    let (data_home, cache, config) = (
+        glib::user_data_dir(),
+        glib::user_cache_dir(),
+        glib::user_config_dir(),
+    );
+    for dir in [&cache, &config] {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let data_dir = DataDir::open(&data_home.join(FOLDER));
+
+    // Files picked through the file chooser are reached through the
+    // document portal's folder; the graphics driver's devices live under
+    // /dev.
+    let portal = glib::user_runtime_dir().join("doc");
+    let devices = Path::new("/dev");
+    let files = match works_sandbox::limit_access(&[&data_home, &cache, &config, &portal, devices])
+    {
+        Ok(level) => level,
+        Err(why) => {
+            eprintln!("works-read: could not limit access: {why}");
+            Enforced::Not
+        }
+    };
+    let sockets = match works_sandbox::limit_sockets() {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("works-read: could not limit sockets: {why}");
+            false
+        }
+    };
+    let protections = app::Protections { files, sockets };
+
+    let start = match data_dir {
+        Ok(dir) => {
+            note_start(&dir, &protections);
+            app::Start::Ready
+        }
+        Err(problem) => {
+            eprintln!("works-read: {problem}");
+            app::Start::NoDataFolder(app::explain(&problem))
+        }
+    };
+    (protections, start)
+}
+
+/// Writes the start of this run to the log. A log that cannot be written
+/// is no reason to keep the owner from their list, so it is said on
+/// standard error and no more.
+fn note_start(dir: &DataDir, protections: &app::Protections) {
+    let line = format!(
+        "started works-read {}; file limits {:?}; socket filter {}",
+        works_core::VERSION,
+        protections.files,
+        if protections.sockets { "on" } else { "off" }
+    );
+    let written = Log::open(&dir.logs(), Limits::DEFAULT)
+        .and_then(|mut log| log.write(SystemTime::now(), Level::Info, &line));
+    if let Err(problem) = written {
+        eprintln!("works-read: {problem}");
+    }
+}
