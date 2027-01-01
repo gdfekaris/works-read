@@ -1,18 +1,20 @@
 //! The data file: the whole reading list as one JSON document, for
 //! keeping a copy outside the app and for moving to another machine.
 //!
-//! # The format, version 3
+//! # The format, version 4
 //!
 //! Version 2 is version 1 with two more roles, foreword and afterword.
 //! Version 3 is version 2 with one more, the author of the book a
-//! piece is in. A file of an earlier version is read as it is.
+//! piece is in. Version 4 is version 3 with a `description` on each
+//! work. A file of an earlier version is read as it is, and its works
+//! have no description.
 //!
 //! The file is UTF-8 JSON, one object:
 //!
 //! ```text
 //! {
 //!   "format": "works-read data",
-//!   "version": 3,
+//!   "version": 4,
 //!   "exported_at": "2026-12-30T14:05:09Z",
 //!   "people": [...], "categories": [...], "works": [...],
 //!   "readings": [...], "legacy_entries": [...]
@@ -42,7 +44,8 @@
 //!   `original_publication` (a year, or years such as `1964-66`),
 //!   `edition_statement`, `volume`,
 //!   `series`, `medium`, `isbn13` (13 digits), `language`,
-//!   `page_count`, `notes`, `citation_override` (a citation typed by
+//!   `page_count`, `description` (what the work is and is about),
+//!   `notes`, `citation_override` (a citation typed by
 //!   hand, in which asterisks mark italics), `needs_review`.
 //!   `contributors` lists, in the order printed on the work, a
 //!   `person` (a uuid from people) and a `role`: author, book_author
@@ -95,7 +98,7 @@ use crate::{
 pub const FORMAT: &str = "works-read data";
 /// The version of the format this build writes, and the newest it
 /// reads.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The largest file read. A list of ten thousand works with notes on
 /// each is a few megabytes.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -201,6 +204,9 @@ pub struct WorkRecord {
     pub isbn13: Option<Isbn13>,
     pub language: Option<Line>,
     pub page_count: Option<u32>,
+    /// Absent from files older than version 4.
+    #[serde(default)]
+    pub description: Option<Prose>,
     pub notes: Option<Prose>,
     pub citation_override: Option<Line>,
     pub needs_review: bool,
@@ -484,6 +490,7 @@ impl WorkRecord {
             isbn13: self.isbn13.clone(),
             language: self.language.clone(),
             page_count: self.page_count,
+            description: self.description.clone(),
             notes: self.notes.clone(),
             citation_override: self.citation_override.clone(),
             needs_review: self.needs_review,
@@ -610,6 +617,7 @@ impl Database {
                 isbn13: d.isbn13,
                 language: d.language,
                 page_count: d.page_count,
+                description: d.description,
                 notes: d.notes,
                 citation_override: d.citation_override,
                 needs_review: d.needs_review,

@@ -163,7 +163,7 @@ pub(super) fn write_work_fields(
              original_publication = :original_publication,
              edition_statement = :edition_statement, volume = :volume, series = :series,
              format = :format, medium = :medium, isbn13 = :isbn13, language = :language,
-             page_count = :page_count, notes = :notes,
+             page_count = :page_count, description = :description, notes = :notes,
              citation_override = :citation_override, needs_review = :needs_review,
              updated_at = :updated_at
          WHERE id = :id",
@@ -192,6 +192,10 @@ pub(super) fn write_work_fields(
             ":isbn13": details.isbn13.as_ref().map(|isbn| isbn.as_str().to_owned()),
             ":language": text(&details.language),
             ":page_count": details.page_count,
+            ":description": details
+                .description
+                .as_ref()
+                .map(|text| text.as_str().to_owned()),
             ":notes": details.notes.as_ref().map(|notes| notes.as_str().to_owned()),
             ":citation_override": text(&details.citation_override),
             ":needs_review": details.needs_review,
@@ -309,8 +313,8 @@ pub(super) fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
                     location, publication_date, accessed_on, publisher, publisher_short,
                     publication_city,
                     original_publication, edition_statement, volume,
-                    series, format, medium, isbn13, language, page_count, notes,
-                    citation_override, needs_review, created_at, updated_at, deleted_at
+                    series, format, medium, isbn13, language, page_count, description,
+                    notes, citation_override, needs_review, created_at, updated_at, deleted_at
              FROM work WHERE id = ?1",
         )?
         .query_row([id], |row| {
@@ -336,6 +340,7 @@ pub(super) fn load_work(conn: &Connection, id: i64) -> Result<Work, Error> {
                     isbn13: stored_opt(row, "isbn13")?,
                     language: stored_opt(row, "language")?,
                     page_count: count_opt(row, "page_count")?,
+                    description: stored_opt(row, "description")?,
                     notes: stored_opt(row, "notes")?,
                     citation_override: stored_opt(row, "citation_override")?,
                     needs_review: row.get("needs_review")?,

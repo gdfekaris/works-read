@@ -41,6 +41,7 @@ pub(crate) fn full_work() -> WorkDetails {
         isbn13: Some("9780306406157".parse().unwrap()),
         language: Some(line("Hungarian")),
         page_count: Some(212),
+        description: Some(Prose::new("Essays on a northern winter.").unwrap()),
         notes: Some(Prose::new("Borrowed.\nReturn by spring.").unwrap()),
         citation_override: Some(line(
             "Varga, Ilse. *Winter Arithmetic*. Boston: Northlight, 2016.",

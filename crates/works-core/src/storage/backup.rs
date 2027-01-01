@@ -414,6 +414,10 @@ mod tests {
             },
             Migration {
                 version: 5,
+                sql: MIGRATIONS[4].sql,
+            },
+            Migration {
+                version: 6,
                 sql: "ALTER TABLE category ADD COLUMN colour TEXT;",
             },
         ];
@@ -425,12 +429,12 @@ mod tests {
         assert!(!dir.backups().exists());
 
         let db = Database::open_with(&dir, now(), later).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 6);
         drop(db);
-        let name = "before-upgrade-v4-2026-12-30T14-05-09Z.sqlite";
+        let name = "before-upgrade-v5-2026-12-30T14-05-09Z.sqlite";
         assert_eq!(names(&dir.backups()), [name]);
         let copy = Connection::open(dir.backups().join(name)).unwrap();
-        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 4);
+        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 5);
         drop(copy);
         assert_eq!(works_in(&dir.backups().join(name)), 1);
         let mode = std::fs::metadata(dir.backups())
@@ -480,88 +484,116 @@ mod tests {
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
 
-    /// The upgrade that widens the list of roles makes the table of
-    /// credits again; every credit must come through it as it was.
-    #[test]
-    fn credits_survive_the_upgrade_that_adds_roles() {
-        use crate::storage::records_tests::{full_reading, full_work};
-        use crate::{Contributor, Role};
-
-        let dir = temp_data("backup-upgrade-roles");
-        let db = Database::open_with(&dir, now(), &MIGRATIONS[..2]).unwrap();
-        let work = full_work();
-        db.add_entry(&work, &full_reading(), now()).unwrap();
-        let before = db.entries().unwrap();
-        assert!(!before[0].work.details.contributors.is_empty());
-        // The older list of roles does not know an afterword.
-        let mut later = work.clone();
-        later.title = crate::Line::new("Another Book").unwrap();
-        later.isbn13 = None;
-        let name = later.contributors[0].name.clone();
-        later.contributors.push(Contributor {
-            name,
-            role: Role::Afterword,
-        });
-        assert!(db.add_entry(&later, &full_reading(), now()).is_err());
-        drop(db);
-
-        let db = Database::open_with(&dir, now(), &MIGRATIONS[..3]).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 3);
-        db.check().unwrap();
-        assert_eq!(db.entries().unwrap(), before);
-        db.add_entry(&later, &full_reading(), now()).unwrap();
-        let entries = db.entries().unwrap();
-        assert!(entries.iter().any(|entry| {
-            entry
-                .work
-                .details
-                .contributors
-                .iter()
-                .any(|c| c.role == Role::Afterword)
-        }));
-        drop(db);
-        std::fs::remove_dir_all(dir.path()).unwrap();
+    /// Fills a list at an older schema version with one entry that has
+    /// notes and two credits. This build's own writing and reading
+    /// name columns an older schema lacks, so the rows go in as SQL.
+    fn add_older_entry(db: &Database) {
+        let at = now().to_string();
+        db.conn
+            .execute_batch(&format!(
+                "INSERT INTO work (uuid, title, notes, created_at, updated_at)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Winter Arithmetic',
+                         'Borrowed.', '{at}', '{at}');
+                 INSERT INTO person (uuid, family_name, given_names, sort_key)
+                 VALUES ('00000000-0000-4000-8000-000000000002', 'Varga', 'Ilse', 'varga ilse'),
+                        ('00000000-0000-4000-8000-000000000003', 'Hale', 'Tom', 'hale tom');
+                 INSERT INTO work_contributor (work_id, position, person_id, role)
+                 VALUES (1, 0, 1, 'author'), (1, 1, 2, 'translator');
+                 INSERT INTO reading (uuid, work_id, year_read, created_at, updated_at)
+                 VALUES ('00000000-0000-4000-8000-000000000004', 1, 2020, '{at}', '{at}');"
+            ))
+            .unwrap();
     }
 
-    /// The same for the upgrade that adds the author of the book a
-    /// piece is in.
-    #[test]
-    fn credits_survive_the_upgrade_that_adds_the_books_author() {
-        use crate::storage::records_tests::{full_reading, full_work};
-        use crate::{Contributor, Role};
+    /// Whether the schema takes a credit with this role.
+    fn takes_role(db: &Database, role: crate::Role) -> bool {
+        let tx = db.conn.unchecked_transaction().unwrap();
+        tx.execute(
+            "INSERT INTO work_contributor (work_id, position, person_id, role)
+             VALUES (1, 2, 1, ?1)",
+            [role.as_str()],
+        )
+        .is_ok()
+        // Dropped without a commit, so nothing is kept.
+    }
 
-        let dir = temp_data("backup-upgrade-book-author");
-        let db = Database::open_with(&dir, now(), &MIGRATIONS[..3]).unwrap();
-        let work = full_work();
-        db.add_entry(&work, &full_reading(), now()).unwrap();
-        let before = db.entries().unwrap();
-        assert!(!before[0].work.details.contributors.is_empty());
-        // The older list of roles does not know the role.
-        let mut later = work.clone();
-        later.title = crate::Line::new("Another Book").unwrap();
-        later.isbn13 = None;
-        let name = later.contributors[0].name.clone();
-        later.contributors.push(Contributor {
-            name,
-            role: Role::BookAuthor,
-        });
-        assert!(db.add_entry(&later, &full_reading(), now()).is_err());
+    /// The older entry as this build reads it: title, notes, and who
+    /// is credited with what, in order.
+    fn older_entry(db: &Database) -> (String, Option<String>, Vec<(String, crate::Role)>) {
+        let entries = db.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        let details = &entries[0].work.details;
+        (
+            details.title.to_string(),
+            details.notes.as_ref().map(ToString::to_string),
+            details
+                .contributors
+                .iter()
+                .map(|c| (c.name.sort_key(), c.role))
+                .collect(),
+        )
+    }
+
+    fn as_it_was() -> (String, Option<String>, Vec<(String, crate::Role)>) {
+        use crate::Role;
+        use crate::model::tests::author;
+        (
+            "Winter Arithmetic".to_owned(),
+            Some("Borrowed.".to_owned()),
+            vec![
+                (author("Varga", "Ilse").name.sort_key(), Role::Author),
+                (author("Hale", "Tom").name.sort_key(), Role::Translator),
+            ],
+        )
+    }
+
+    /// The upgrades that widen the list of roles make the table of
+    /// credits again; every credit must come through as it was.
+    #[test]
+    fn credits_survive_the_upgrades_that_add_roles() {
+        use crate::Role;
+
+        for (from, role) in [(2, Role::Afterword), (3, Role::BookAuthor)] {
+            let dir = temp_data(&format!("backup-upgrade-roles-{from}"));
+            let db = Database::open_with(&dir, now(), &MIGRATIONS[..from]).unwrap();
+            add_older_entry(&db);
+            // The older list of roles does not know this one.
+            assert!(!takes_role(&db, role));
+            drop(db);
+
+            let db = Database::open(&dir, now()).unwrap();
+            db.check().unwrap();
+            assert_eq!(older_entry(&db), as_it_was());
+            assert!(takes_role(&db, role));
+            drop(db);
+            std::fs::remove_dir_all(dir.path()).unwrap();
+        }
+    }
+
+    /// The upgrade that adds a description to each work leaves every
+    /// entry as it was, with no description yet.
+    #[test]
+    fn entries_survive_the_upgrade_that_adds_a_description() {
+        use crate::Prose;
+
+        let dir = temp_data("backup-upgrade-description");
+        let db = Database::open_with(&dir, now(), &MIGRATIONS[..4]).unwrap();
+        add_older_entry(&db);
         drop(db);
 
         let db = Database::open(&dir, now()).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 4);
+        assert_eq!(db.schema_version().unwrap(), 5);
         db.check().unwrap();
-        assert_eq!(db.entries().unwrap(), before);
-        db.add_entry(&later, &full_reading(), now()).unwrap();
-        let entries = db.entries().unwrap();
-        assert!(entries.iter().any(|entry| {
-            entry
-                .work
-                .details
-                .contributors
-                .iter()
-                .any(|c| c.role == Role::BookAuthor)
-        }));
+        assert_eq!(older_entry(&db), as_it_was());
+        let entry = db.entries().unwrap().remove(0);
+        assert_eq!(entry.work.details.description, None);
+
+        let mut details = entry.work.details.clone();
+        details.description = Some(Prose::new("Essays on a northern winter.").unwrap());
+        db.update_work(entry.work.id, &details, now()).unwrap();
+        let entry = db.entries().unwrap().remove(0);
+        assert_eq!(entry.work.details.description, details.description);
+        assert_eq!(older_entry(&db), as_it_was());
         drop(db);
         std::fs::remove_dir_all(dir.path()).unwrap();
     }

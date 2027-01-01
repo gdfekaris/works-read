@@ -32,6 +32,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: include_str!("migrations/0004_book_author.sql"),
     },
+    Migration {
+        version: 5,
+        sql: include_str!("migrations/0005_description.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

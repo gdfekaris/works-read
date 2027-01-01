@@ -89,10 +89,6 @@ fn the_second_versions_file_reads_in_and_is_written_out_in_the_newest() {
     let mut newest = file.clone();
     newest.version = VERSION;
     assert_eq!(again, newest);
-    assert_eq!(
-        again.to_json().unwrap(),
-        GOLDEN_V2.replace("\"version\": 2", "\"version\": 3")
-    );
 }
 
 /// The same list in the format's third version, which adds the author
@@ -100,24 +96,52 @@ fn the_second_versions_file_reads_in_and_is_written_out_in_the_newest() {
 const GOLDEN_V3: &str = include_str!("testdata/data_v3.json");
 
 #[test]
-fn the_third_versions_file_reads_in_and_writes_out_unchanged() {
-    assert!(GOLDEN_V3.contains("\"book_author\""));
+fn the_third_versions_file_reads_in_and_is_written_out_in_the_newest() {
+    assert!(GOLDEN_V3.contains("\"book_author\"") && !GOLDEN_V3.contains("\"description\""));
     let file = DataFile::from_json(GOLDEN_V3.as_bytes()).unwrap();
     assert_eq!(file.version, 3);
+    assert!(file.works.iter().all(|work| work.description.is_none()));
+    let db = Database::open_in_memory().unwrap();
+    db.import(&file).unwrap();
+    db.check().unwrap();
+    let again = db.export(file.exported_at).unwrap();
+    let mut newest = file.clone();
+    newest.version = VERSION;
+    assert_eq!(again, newest);
+    // Written out, it is the newest reference file but for the
+    // description that only that one has.
+    assert_eq!(
+        again.to_json().unwrap(),
+        GOLDEN_V4.replace(
+            "\"description\": \"Essays on a northern winter.\"",
+            "\"description\": null"
+        )
+    );
+}
+
+/// The same list in the format's fourth version, which adds a
+/// description to each work.
+const GOLDEN_V4: &str = include_str!("testdata/data_v4.json");
+
+#[test]
+fn the_fourth_versions_file_reads_in_and_writes_out_unchanged() {
+    assert!(GOLDEN_V4.contains("\"description\": \"Essays on a northern winter.\""));
+    let file = DataFile::from_json(GOLDEN_V4.as_bytes()).unwrap();
+    assert_eq!(file.version, 4);
     let db = Database::open_in_memory().unwrap();
     db.import(&file).unwrap();
     db.check().unwrap();
     let again = db.export(file.exported_at).unwrap();
     assert_eq!(again, file);
     let text = again.to_json().unwrap();
-    if std::env::var_os("WORKS_WRITE_GOLDEN_V3").is_some() {
+    if std::env::var_os("WORKS_WRITE_GOLDEN_V4").is_some() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/storage/testdata/data_v3.json"
+            "/src/storage/testdata/data_v4.json"
         );
         std::fs::write(path, &text).unwrap();
     }
-    assert_eq!(text, GOLDEN_V3);
+    assert_eq!(text, GOLDEN_V4);
 }
 
 #[test]
@@ -141,8 +165,6 @@ fn the_first_versions_file_reads_in_and_writes_out_unchanged() {
     let mut newest = file.clone();
     newest.version = VERSION;
     assert_eq!(again, newest);
-    let text = again.to_json().unwrap();
-    assert_eq!(text, GOLDEN.replace("\"version\": 1", "\"version\": 3"));
 
     // And the app sees in it what the file says.
     let entries = db.entries().unwrap();
@@ -284,6 +306,7 @@ fn every_column_of_the_schema_is_accounted_for() {
                 "isbn13",
                 "language",
                 "page_count",
+                "description",
                 "notes",
                 "citation_override",
                 "needs_review",
@@ -387,7 +410,7 @@ fn every_column_of_the_schema_is_accounted_for() {
             "position" => continue,
             other => other,
         };
-        let filled = GOLDEN
+        let filled = GOLDEN_V4
             .lines()
             .any(|l| l.trim_start().starts_with(&format!("\"{key}\": ")) && !l.contains(": null"));
         assert!(filled, "{name} is never filled in the golden file");
@@ -440,8 +463,8 @@ fn files_that_are_not_ours_are_told_apart() {
         DataFileProblem::NotOurs
     );
     assert_eq!(
-        problem(&GOLDEN.replace("\"version\": 1", "\"version\": 4")),
-        DataFileProblem::Newer { found: 4 }
+        problem(&GOLDEN.replace("\"version\": 1", "\"version\": 5")),
+        DataFileProblem::Newer { found: 5 }
     );
     assert!(matches!(problem(""), DataFileProblem::Unreadable { .. }));
     assert!(matches!(
@@ -745,11 +768,12 @@ fn a_refused_import_leaves_the_list_empty() {
 fn the_file_on_disk_is_the_owners_alone_and_never_replaces_another() {
     let dir = temp_data("datafile-disk");
     let path = dir.path().join("list.json");
-    golden().write_to(&path).unwrap();
+    let newest = DataFile::from_json(GOLDEN_V4.as_bytes()).unwrap();
+    newest.write_to(&path).unwrap();
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), GOLDEN);
-    assert_eq!(DataFile::read_from(&path).unwrap(), golden());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), GOLDEN_V4);
+    assert_eq!(DataFile::read_from(&path).unwrap(), newest);
     assert!(matches!(golden().write_to(&path), Err(Error::File { .. })));
     assert!(matches!(
         DataFile::read_from(&dir.path().join("absent.json")),

@@ -197,6 +197,7 @@ pub struct FormView {
     kind: adw::ComboRow,
     format: adw::ComboRow,
     text: Vec<(Field, adw::EntryRow)>,
+    description: gtk::TextView,
     work_notes: gtk::TextView,
     people: Rc<RefCell<Vec<PersonRow>>>,
     finished: adw::EntryRow,
@@ -460,6 +461,9 @@ impl FormView {
         people_group.add(&another);
         column.append(&people_group);
 
+        let (description_box, description) = notes_box("Description", work.get(Field::Description));
+        description.set_tooltip_text(Some(Field::Description.help(work.kind)));
+        column.append(&description_box);
         let (work_notes_box, work_notes) = notes_box("Notes on the work", work.get(Field::Notes));
         column.append(&work_notes_box);
 
@@ -508,6 +512,7 @@ impl FormView {
             kind,
             format,
             text,
+            description,
             work_notes,
             people,
             finished,
@@ -561,6 +566,7 @@ impl FormView {
         for (field, row) in &self.text {
             work.set(*field, &row.text());
         }
+        work.set(Field::Description, &text_of(&self.description));
         work.set(Field::Notes, &text_of(&self.work_notes));
         work.people = self
             .people
@@ -672,10 +678,10 @@ mod tests {
         for kind in WorkType::ALL {
             for field in fields(*kind) {
                 let has_row = TEXT_FIELDS.contains(&field);
-                // The form of a book and the notes have widgets of
-                // their own.
+                // The form of a book, the description, and the notes
+                // have widgets of their own.
                 assert!(
-                    has_row || matches!(field, Field::Format | Field::Notes),
+                    has_row || matches!(field, Field::Format | Field::Description | Field::Notes),
                     "{kind}: {field:?}"
                 );
             }

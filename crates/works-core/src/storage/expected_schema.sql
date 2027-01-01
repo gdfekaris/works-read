@@ -150,7 +150,7 @@ CREATE TABLE work (
     updated_at                TEXT NOT NULL,
     -- Set while the work is in the trash.
     deleted_at                TEXT
-) STRICT;
+, description TEXT CHECK (description <> '')) STRICT;
 
 CREATE TABLE work_attribute (
     work_id   INTEGER NOT NULL REFERENCES work (id) ON DELETE CASCADE,

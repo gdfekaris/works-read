@@ -37,6 +37,8 @@ pub enum Field {
     Language,
     PageCount,
     Categories,
+    /// What the work is and is about, apart from the owner's notes.
+    Description,
     Notes,
     /// A citation typed by hand, used in place of the made one.
     CiteAs,
@@ -77,6 +79,7 @@ impl Field {
             (Self::Language, _) => "Language",
             (Self::PageCount, _) => "Number of pages",
             (Self::Categories, _) => "Categories, separated by commas",
+            (Self::Description, _) => "Description",
             (Self::Notes, _) => "Notes on the work",
             (Self::CiteAs, _) => "Cite as (typed by hand; *asterisks* for italics)",
         }
@@ -180,6 +183,10 @@ impl Field {
                 "Your own labels for the work, such as fiction or history, separated by commas. \
                  They are not printed in the citation."
             }
+            (Self::Description, _) => {
+                "What the work is and what it is about, in a sentence or two. Not printed in \
+                 the citation."
+            }
             (Self::Notes, _) => {
                 "Anything worth remembering about the work itself. Not printed in the citation."
             }
@@ -193,7 +200,8 @@ impl Field {
 }
 
 /// The fields a kind of work has, in the order the form shows them.
-/// Notes, categories, and the hand-typed citation are for every kind.
+/// Categories, the description, notes, and the hand-typed citation
+/// are for every kind.
 pub fn fields(kind: WorkType) -> Vec<Field> {
     use Field::*;
     let mut fields = match kind {
@@ -272,7 +280,7 @@ pub fn fields(kind: WorkType) -> Vec<Field> {
             Language,
         ],
     };
-    fields.extend([Categories, Notes, CiteAs]);
+    fields.extend([Categories, Description, Notes, CiteAs]);
     fields
 }
 
@@ -468,6 +476,10 @@ impl WorkForm {
                     names.join(", ")
                 }),
             ),
+            (
+                Field::Description,
+                work.description.as_ref().map(ToString::to_string),
+            ),
             (Field::Notes, work.notes.as_ref().map(ToString::to_string)),
             (Field::CiteAs, text(&work.citation_override)),
         ];
@@ -507,6 +519,8 @@ impl WorkForm {
         work.medium = line("medium", self.get(Field::Medium))?;
         work.language = line("language", self.get(Field::Language))?;
         work.citation_override = line("citation", self.get(Field::CiteAs))?;
+        work.description = Prose::optional(self.get(Field::Description))
+            .map_err(|why| Invalid::new("description", why))?;
         work.notes =
             Prose::optional(self.get(Field::Notes)).map_err(|why| Invalid::new("notes", why))?;
 
@@ -811,7 +825,12 @@ mod tests {
         for kind in WorkType::ALL {
             let shown = fields(*kind);
             assert_eq!(shown[0], Field::Title, "{kind}");
-            for always in [Field::Categories, Field::Notes, Field::CiteAs] {
+            for always in [
+                Field::Categories,
+                Field::Description,
+                Field::Notes,
+                Field::CiteAs,
+            ] {
                 assert!(shown.contains(&always), "{kind}");
             }
             let mut unique = shown.clone();

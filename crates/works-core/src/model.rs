@@ -124,6 +124,9 @@ pub struct WorkDetails {
     pub isbn13: Option<Isbn13>,
     pub language: Option<Line>,
     pub page_count: Option<u32>,
+    /// What the work is and what it is about, in a sentence or two.
+    /// The owner's own remarks go in the notes.
+    pub description: Option<Prose>,
     pub notes: Option<Prose>,
     /// A citation typed by hand, for a work the formatter cannot
     /// express.
@@ -160,6 +163,7 @@ impl WorkDetails {
             isbn13: None,
             language: None,
             page_count: None,
+            description: None,
             notes: None,
             citation_override: None,
             needs_review: false,
