@@ -40,7 +40,8 @@
 //! fields are the form's: `title`, `subtitle`, `part_of`, `number`,
 //! `pages`, `publisher`, `publisher_short`, `city`, `published`,
 //! `first_published`, `accessed`, `edition`, `volume`, `series`,
-//! `medium`, `isbn`, `language`, `page_count`, `notes`, and `cite_as`.
+//! `medium`, `isbn`, `language`, `page_count`, `description`, `notes`,
+//! and `cite_as`.
 //! `remarks` are for whoever reviews the file, and are not stored.
 //!
 //! A correction states the whole work: a field it leaves out is left
@@ -202,6 +203,8 @@ struct Stated {
     #[serde(default)]
     page_count: String,
     #[serde(default)]
+    description: String,
+    #[serde(default)]
     notes: String,
     #[serde(default)]
     cite_as: String,
@@ -211,7 +214,7 @@ struct Stated {
 
 impl Stated {
     /// The form's text fields, each with what the correction gives it.
-    fn text(&self) -> [(Field, &str); 20] {
+    fn text(&self) -> [(Field, &str); 21] {
         [
             (Field::Title, &self.title),
             (Field::Subtitle, &self.subtitle),
@@ -231,6 +234,7 @@ impl Stated {
             (Field::Isbn, &self.isbn),
             (Field::Language, &self.language),
             (Field::PageCount, &self.page_count),
+            (Field::Description, &self.description),
             (Field::Notes, &self.notes),
             (Field::CiteAs, &self.cite_as),
         ]
@@ -354,7 +358,8 @@ impl Corrections {
 
 /// A page for reading through what a corrections file would do: for
 /// each work, the citation it shows now and the one it would show,
-/// with the notes it would carry and the file's remarks.
+/// with the description and notes it would carry and the file's
+/// remarks.
 ///
 /// The page holds the owner's own entries, so whoever writes it to
 /// disk keeps it as private as the list.
@@ -377,6 +382,12 @@ pub fn review_page(revisions: &[Revision]) -> String {
             cite(&revision.work.details, Style::Mla7).html(),
             cite(&revision.corrected, Style::Mla7).html(),
         ));
+        if let Some(description) = &revision.corrected.description {
+            entries.push_str(&format!(
+                "<div class=\"n\">Description: {}</div>\n",
+                text(description.as_str())
+            ));
+        }
         if let Some(notes) = &revision.corrected.notes {
             entries.push_str(&format!(
                 "<div class=\"n\">Notes: {}</div>\n",
@@ -404,7 +415,8 @@ pub fn review_page(revisions: &[Revision]) -> String {
          .r {{ color: #8a4b00; }}\n\
          </style></head><body>\n<h1>Corrections ({})</h1>\n\
          <p style=\"padding:0;text-indent:0\">In grey, each entry as the list shows it now; below \
-         it, the citation it would show once corrected, then the notes it would carry and \
+         it, the citation it would show once corrected, then the description and notes it \
+         would carry and \
          anything to look at before agreeing.</p>\n{entries}</body></html>\n",
         revisions.len()
     )
@@ -606,6 +618,7 @@ mod tests {
     fn the_page_shows_both_citations_and_treats_everything_as_text() {
         let stated = correction(&[
             ("title", "\"The <i>Salt</i> Road\""),
+            ("description", "\"A <em>caravan</em> crosses.\""),
             ("notes", "\"<b>Lent</b> by Ben.\""),
             ("remarks", "[\"<script>x</script>\"]"),
         ]);
@@ -616,9 +629,10 @@ mod tests {
         assert!(
             page.contains("<i>The &lt;i&gt;Salt&lt;/i&gt; Road</i>. Boston: Harbor, 2019. Print.")
         );
+        assert!(page.contains("Description: A &lt;em&gt;caravan&lt;/em&gt; crosses."));
         assert!(page.contains("Notes: &lt;b&gt;Lent&lt;/b&gt; by Ben."));
         assert!(page.contains("&lt;script&gt;x&lt;/script&gt;"));
-        assert!(!page.contains("<script>") && !page.contains("<b>"));
+        assert!(!page.contains("<script>") && !page.contains("<b>") && !page.contains("<em>"));
     }
 
     #[test]

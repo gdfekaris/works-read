@@ -87,7 +87,8 @@ fn name_words(name: &PersonName, out: &mut String) {
 
 /// Everything about an entry that a search looks through, as words
 /// reduced to plain lower-case letters: its titles, the people
-/// credited, its publisher, series, notes, and its citation if that
+/// credited, its publisher, series, description, notes, and its
+/// citation if that
 /// was typed by hand.
 fn searchable(entry: &Entry) -> Vec<String> {
     let work = &entry.work.details;
@@ -114,7 +115,7 @@ fn searchable(entry: &Entry) -> Vec<String> {
         text.push_str(category.as_str());
         text.push(' ');
     }
-    for notes in [&work.notes, &entry.reading.details.notes]
+    for notes in [&work.description, &work.notes, &entry.reading.details.notes]
         .into_iter()
         .flatten()
     {
@@ -322,6 +323,7 @@ mod tests {
             .done();
         salt.categories = vec![line("Travel"), line("History")];
         salt.notes = Some(Prose::new("Borrowed from Cy.").unwrap());
+        salt.description = Some(Prose::new("A caravan crosses the desert.").unwrap());
         let tide = Make::book("Low Tide")
             .author("Čapek, Ben")
             .by(crate::Role::Translator, "O'Connor, Di")
@@ -482,6 +484,7 @@ mod tests {
         assert_eq!(found("pictures"), ["Mornings"]);
         assert_eq!(found("history"), ["The Salt Road", "The Salt Road"]);
         assert_eq!(found("borrowed"), ["The Salt Road", "The Salt Road"]);
+        assert_eq!(found("caravan"), ["The Salt Road", "The Salt Road"]);
         assert_eq!(found("okafor 2019"), ["The Salt Road"]);
         // Every word must be found, and the middle of a word is not.
         assert!(found("zebra tide").is_empty());

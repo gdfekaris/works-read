@@ -93,6 +93,8 @@ Options for add:
   --accessed <YYYY-MM-DD>  The day a web page was read
   --medium <text>          When not the usual one: \"Kindle file\", \"DVD\"
   --isbn <digits>
+  --description <text>     What the work is and is about, in a sentence
+                           or two
   --cite-as <text>         A citation typed by hand, *asterisks* for
                            italics, used in place of the made one
 
@@ -252,6 +254,11 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
             "--pages" => work.location = Some(line("pages")?),
             "--medium" => work.medium = Some(line("medium")?),
             "--cite-as" => work.citation_override = Some(line("citation")?),
+            "--description" => {
+                let text = Prose::new(value)
+                    .map_err(|why| refused(option, Invalid::new("description", why)))?;
+                work.description = Some(text);
+            }
             "--date" => {
                 let date: PartialDate = value
                     .parse()

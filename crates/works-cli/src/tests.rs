@@ -206,6 +206,8 @@ fn the_author_of_the_book_a_piece_is_in_can_be_given() {
         "Okafor, Ada",
         "--book-author",
         "Reyes, Ben",
+        "--description",
+        "An essay on a harbor town in fog.",
         "--year-read",
         "2026",
     ]))
@@ -215,6 +217,10 @@ fn the_author_of_the_book_a_piece_is_in_can_be_given() {
     };
     let roles: Vec<Role> = new.work.contributors.iter().map(|c| c.role).collect();
     assert_eq!(roles, [Role::Author, Role::BookAuthor]);
+    assert_eq!(
+        new.work.description.unwrap().as_str(),
+        "An essay on a harbor town in fog."
+    );
 }
 
 #[test]
