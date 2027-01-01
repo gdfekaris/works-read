@@ -116,9 +116,11 @@ entry is read into fields only if every part of it is recognised;
 otherwise it is kept exactly as written and marked for review.
 
 Many entries can be corrected at once from a corrections file, which
-says for each work what the form would hold once corrected. `revise`
-changes nothing unless `--apply` is given; with `--review` it writes a
-page showing each entry as it is and as it would become. Every
+says for each work what the form would hold differently once corrected;
+whatever it does not mention stays as it is. `revise` changes nothing
+unless `--apply` is given; with `--review` it writes a page showing
+each entry as it is and as it would become, and it names anything a
+correction would empty. Every
 correction passes the form's own checks, a work that has changed since
 the file was made refuses the whole file, and the corrections are made
 all together or not at all. The file's format is described at the top

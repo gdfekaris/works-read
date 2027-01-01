@@ -51,7 +51,8 @@ Commands:
                    Say which entries of two such documents differ
   revise <corrections.json> [--review <page.html>] [--apply]
                    Check a file of corrections to works on the list
-                   and say what it would do, changing nothing. With
+                   and say what it would do, changing nothing. What a
+                   correction does not mention stays as it is. With
                    --review, also write a page showing each entry as
                    it is and as it would become. With --apply, make
                    the corrections: all of them, or none
@@ -803,6 +804,17 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
                 "{} corrections read. Each fits the list as it stands.",
                 revisions.len()
             )];
+            // Nothing is emptied without the file saying so, and
+            // nothing is emptied without it being said here.
+            for (number, revision) in (1..).zip(&revisions) {
+                let emptied = revision.emptied();
+                if !emptied.is_empty() {
+                    said.push(format!(
+                        "Correction {number} empties: {}.",
+                        emptied.join("; ")
+                    ));
+                }
+            }
             if let Some(page) = review {
                 works_core::paths::write_new(&page, revise::review_page(&revisions).as_bytes())
                     .map_err(explain)?;

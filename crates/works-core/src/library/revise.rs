@@ -2,8 +2,9 @@
 //!
 //! Where many entries need the same kind of correcting, typing each
 //! into the form is slow. A corrections file says, for each work, what
-//! the form would hold once corrected. Every correction passes the
-//! form's own checks, and the file is applied whole or not at all.
+//! the form would hold differently once corrected. Every correction
+//! passes the form's own checks, and the file is applied whole or not
+//! at all.
 //!
 //! Each correction also gives the citation the work shows now. A file
 //! made from an older state of the list therefore cannot write over
@@ -14,18 +15,16 @@
 //! ```json
 //! {
 //!   "format": "works-read corrections",
-//!   "version": 1,
+//!   "version": 2,
 //!   "corrections": [
 //!     {
 //!       "work": "2f1c0f0e-8a3b-4c56-9d1e-7b8a9c0d1e2f",
 //!       "was": "Okafor, Ada. The Salt Road. Boston: Harbor. 2019. Print.",
-//!       "type": "book",
-//!       "format": "print",
 //!       "people": [{ "role": "author", "name": "Okafor, Ada" }],
-//!       "title": "The Salt Road",
 //!       "publisher": "Harbor",
 //!       "city": "Boston",
 //!       "published": "2019",
+//!       "cite_as": "",
 //!       "remarks": ["The year followed a full stop, not a comma."]
 //!     }
 //!   ]
@@ -34,8 +33,9 @@
 //!
 //! `work` is the work's permanent identity, as a data file gives it.
 //! `was` is its citation as the list shows it, in plain text. `type`
-//! and `format` take the words a data file uses; `format` is `print`
-//! when left out. A name is written as on the form: "Family, Given",
+//! and `format` take the words a data file uses. `people`, when given,
+//! is the whole list of credits in order. A name is written as on the
+//! form: "Family, Given",
 //! "Family, Given, Jr.", or a single name as it stands. The text
 //! fields are the form's: `title`, `subtitle`, `part_of`, `number`,
 //! `pages`, `publisher`, `publisher_short`, `city`, `published`,
@@ -44,10 +44,16 @@
 //! and `cite_as`.
 //! `remarks` are for whoever reviews the file, and are not stored.
 //!
-//! A correction states the whole work: a field it leaves out is left
-//! empty. Only the work's categories and the soft facts recorded
-//! about it are carried over. A corrected work is no longer marked as
-//! needing review.
+//! A correction states only what changes: whatever it leaves out
+//! (or gives as `null`) stays as it is, and so do the work's
+//! categories and the soft facts recorded about it. To empty a field,
+//! give it as `""`; to remove every credit, give `people` as `[]`.
+//! Nothing is emptied by being forgotten, and the review page and the
+//! command's report name each field a correction empties. A corrected
+//! work is no longer marked as needing review.
+//!
+//! Version 1 of the format read a field left out as empty. Its files
+//! are refused, so that one cannot be applied under the other meaning.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -70,7 +76,7 @@ pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_CORRECTIONS: usize = 10_000;
 
 const FORMAT: &str = "works-read corrections";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Why a corrections file was refused. Nothing is changed by a file
 /// that is refused.
@@ -135,10 +141,6 @@ impl fmt::Display for Problem {
 
 impl std::error::Error for Problem {}
 
-fn print() -> Format {
-    Format::Print
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -154,108 +156,127 @@ struct Credit {
     name: String,
 }
 
-/// One correction as the file states it. Everything is text until it
-/// has passed the form's checks.
+/// One correction as the file states it: each part is there only if
+/// the correction changes it. Everything is text until it has passed
+/// the form's checks.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stated {
     work: Uid,
     was: String,
     #[serde(rename = "type")]
-    kind: WorkType,
-    #[serde(default = "print")]
-    format: Format,
-    #[serde(default)]
-    people: Vec<Credit>,
-    title: String,
-    #[serde(default)]
-    subtitle: String,
-    #[serde(default)]
-    part_of: String,
-    #[serde(default)]
-    number: String,
-    #[serde(default)]
-    pages: String,
-    #[serde(default)]
-    publisher: String,
-    #[serde(default)]
-    publisher_short: String,
-    #[serde(default)]
-    city: String,
-    #[serde(default)]
-    published: String,
-    #[serde(default)]
-    first_published: String,
-    #[serde(default)]
-    accessed: String,
-    #[serde(default)]
-    edition: String,
-    #[serde(default)]
-    volume: String,
-    #[serde(default)]
-    series: String,
-    #[serde(default)]
-    medium: String,
-    #[serde(default)]
-    isbn: String,
-    #[serde(default)]
-    language: String,
-    #[serde(default)]
-    page_count: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    notes: String,
-    #[serde(default)]
-    cite_as: String,
+    kind: Option<WorkType>,
+    format: Option<Format>,
+    people: Option<Vec<Credit>>,
+    title: Option<String>,
+    subtitle: Option<String>,
+    part_of: Option<String>,
+    number: Option<String>,
+    pages: Option<String>,
+    publisher: Option<String>,
+    publisher_short: Option<String>,
+    city: Option<String>,
+    published: Option<String>,
+    first_published: Option<String>,
+    accessed: Option<String>,
+    edition: Option<String>,
+    volume: Option<String>,
+    series: Option<String>,
+    medium: Option<String>,
+    isbn: Option<String>,
+    language: Option<String>,
+    page_count: Option<String>,
+    description: Option<String>,
+    notes: Option<String>,
+    cite_as: Option<String>,
     #[serde(default)]
     remarks: Vec<String>,
 }
 
+/// The form's text fields, in the order a correction names them.
+const TEXT_FIELDS: [Field; 21] = [
+    Field::Title,
+    Field::Subtitle,
+    Field::PartOf,
+    Field::Number,
+    Field::Location,
+    Field::Publisher,
+    Field::PublisherShort,
+    Field::City,
+    Field::Published,
+    Field::FirstPublished,
+    Field::Accessed,
+    Field::Edition,
+    Field::Volume,
+    Field::Series,
+    Field::Medium,
+    Field::Isbn,
+    Field::Language,
+    Field::PageCount,
+    Field::Description,
+    Field::Notes,
+    Field::CiteAs,
+];
+
 impl Stated {
-    /// The form's text fields, each with what the correction gives it.
-    fn text(&self) -> [(Field, &str); 21] {
-        [
-            (Field::Title, &self.title),
-            (Field::Subtitle, &self.subtitle),
-            (Field::PartOf, &self.part_of),
-            (Field::Number, &self.number),
-            (Field::Location, &self.pages),
-            (Field::Publisher, &self.publisher),
-            (Field::PublisherShort, &self.publisher_short),
-            (Field::City, &self.city),
-            (Field::Published, &self.published),
-            (Field::FirstPublished, &self.first_published),
-            (Field::Accessed, &self.accessed),
-            (Field::Edition, &self.edition),
-            (Field::Volume, &self.volume),
-            (Field::Series, &self.series),
-            (Field::Medium, &self.medium),
-            (Field::Isbn, &self.isbn),
-            (Field::Language, &self.language),
-            (Field::PageCount, &self.page_count),
-            (Field::Description, &self.description),
-            (Field::Notes, &self.notes),
-            (Field::CiteAs, &self.cite_as),
-        ]
-        .map(|(field, text)| (field, text.as_str()))
+    /// The form's text fields, each with what the correction gives it,
+    /// if it gives anything.
+    fn text(&self) -> [(Field, Option<&str>); 21] {
+        let stated = [
+            &self.title,
+            &self.subtitle,
+            &self.part_of,
+            &self.number,
+            &self.pages,
+            &self.publisher,
+            &self.publisher_short,
+            &self.city,
+            &self.published,
+            &self.first_published,
+            &self.accessed,
+            &self.edition,
+            &self.volume,
+            &self.series,
+            &self.medium,
+            &self.isbn,
+            &self.language,
+            &self.page_count,
+            &self.description,
+            &self.notes,
+            &self.cite_as,
+        ];
+        let mut pairs = TEXT_FIELDS.map(|field| (field, None));
+        for (pair, text) in pairs.iter_mut().zip(stated) {
+            pair.1 = text.as_deref();
+        }
+        pairs
     }
 
-    /// The work as corrected: the form filled in from the correction
-    /// and checked as the form checks what is typed into it.
+    /// The work as corrected: the form filled in from the work as it
+    /// is, changed where the correction says, and checked as the form
+    /// checks what is typed into it.
     fn corrected(&self, now: &WorkDetails) -> Result<WorkDetails, Invalid> {
-        // Starting from the work as it is carries over its categories
-        // and the soft facts the form does not show.
+        // Starting from the work as it is keeps everything the
+        // correction does not mention, along with the categories and
+        // soft facts the form does not show.
         let mut form = WorkForm::from_details(now);
-        form.kind = self.kind;
-        form.format = self.format;
+        if let Some(kind) = self.kind {
+            form.kind = kind;
+        }
+        if let Some(format) = self.format {
+            form.format = format;
+        }
         form.needs_review = false;
-        form.people.clear();
+        if self.people.is_some() {
+            form.people.clear();
+        }
         for (field, text) in self.text() {
-            form.set(field, text);
+            if let Some(text) = text {
+                form.set(field, text);
+            }
         }
         let mut work = form.to_details()?;
-        for credit in &self.people {
+        for credit in self.people.iter().flatten() {
             work.contributors.push(Contributor {
                 name: name_from_text(&credit.name)?,
                 role: credit.role,
@@ -278,6 +299,25 @@ pub struct Revision {
     pub corrected: WorkDetails,
     /// What the file says to whoever reviews it.
     pub remarks: Vec<Prose>,
+}
+
+impl Revision {
+    /// The names of what the work holds now and would no longer hold
+    /// at all, as the form calls them. A correction empties a field
+    /// only by saying so, and this is where that is shown.
+    pub fn emptied(&self) -> Vec<&'static str> {
+        let before = WorkForm::from_details(&self.work.details);
+        let after = WorkForm::from_details(&self.corrected);
+        let mut names: Vec<&'static str> = TEXT_FIELDS
+            .into_iter()
+            .filter(|field| !before.get(*field).is_empty() && after.get(*field).is_empty())
+            .map(|field| field.label(self.corrected.work_type))
+            .collect();
+        if !self.work.details.contributors.is_empty() && self.corrected.contributors.is_empty() {
+            names.push("People");
+        }
+        names
+    }
 }
 
 impl Corrections {
@@ -394,6 +434,13 @@ pub fn review_page(revisions: &[Revision]) -> String {
                 text(notes.as_str())
             ));
         }
+        let emptied = revision.emptied();
+        if !emptied.is_empty() {
+            entries.push_str(&format!(
+                "<div class=\"x\">Emptied: {}</div>\n",
+                text(&emptied.join("; "))
+            ));
+        }
         for remark in &revision.remarks {
             entries.push_str(&format!(
                 "<div class=\"r\">{}</div>\n",
@@ -411,12 +458,13 @@ pub fn review_page(revisions: &[Revision]) -> String {
          .why {{ font: 12px/1.4 sans-serif; color: #666; }}\n\
          p {{ margin: 0.15em 0; padding-left: 2em; text-indent: -2em; }}\n\
          .was {{ color: #777; }}\n\
-         .n, .r {{ font: 13px/1.4 sans-serif; margin: 0.2em 0 0 2em; white-space: pre-wrap; }}\n\
+         .n, .r, .x {{ font: 13px/1.4 sans-serif; margin: 0.2em 0 0 2em; white-space: pre-wrap; }}\n\
          .r {{ color: #8a4b00; }}\n\
+         .x {{ color: #a01818; }}\n\
          </style></head><body>\n<h1>Corrections ({})</h1>\n\
          <p style=\"padding:0;text-indent:0\">In grey, each entry as the list shows it now; below \
          it, the citation it would show once corrected, then the description and notes it \
-         would carry and \
+         would carry, in red whatever it would no longer hold at all, and \
          anything to look at before agreeing.</p>\n{entries}</body></html>\n",
         revisions.len()
     )
@@ -458,7 +506,7 @@ mod tests {
 
     fn file(corrections: &str) -> Vec<u8> {
         format!(
-            "{{\"format\": \"works-read corrections\", \"version\": 1, \
+            "{{\"format\": \"works-read corrections\", \"version\": 2, \
              \"corrections\": [{corrections}]}}"
         )
         .into_bytes()
@@ -484,6 +532,7 @@ mod tests {
             ("publisher", "\"Harbor\""),
             ("city", "\"Boston\""),
             ("published", "\"2019\""),
+            ("cite_as", "\"\""),
         ];
         for change in changes {
             match pairs.iter_mut().find(|(key, _)| *key == change.0) {
@@ -528,14 +577,48 @@ mod tests {
     }
 
     #[test]
-    fn a_field_left_out_is_left_empty() {
+    fn what_a_correction_leaves_out_stays_as_it_is() {
         let mut work = as_written();
         work.details.series = Some(line("Northern Voices"));
-        let revisions = Corrections::from_json(&file(&correction(&[])))
+        work.details.description = Some(Prose::new("A caravan crosses the desert.").unwrap());
+        work.details.format = Format::Ebook;
+        work.details.contributors = vec![author("Okafor", "Ada")];
+        // A correction of one field, naming nothing else; `null` is
+        // the same as leaving a field out.
+        let was = cite(&work.details, Style::Mla7).plain();
+        let one = format!(
+            "{{\"work\": \"{ID}\", \"was\": \"{was}\", \"city\": \"Lakeland\", \"series\": null}}"
+        );
+        let revisions = Corrections::from_json(&file(&one))
+            .unwrap()
+            .plan(std::slice::from_ref(&work))
+            .unwrap();
+        let mut expected = work.details.clone();
+        expected.publication_city = Some(line("Lakeland"));
+        expected.needs_review = false;
+        assert_eq!(revisions[0].corrected, expected);
+        assert!(revisions[0].emptied().is_empty());
+    }
+
+    #[test]
+    fn a_field_is_emptied_only_by_saying_so_and_the_page_names_it() {
+        let mut work = as_written();
+        work.details.series = Some(line("Northern Voices"));
+        work.details.contributors = vec![author("Okafor", "Ada")];
+        let stated = correction(&[("series", "\"\""), ("people", "[]")]);
+        let revisions = Corrections::from_json(&file(&stated))
             .unwrap()
             .plan(&[work])
             .unwrap();
         assert_eq!(revisions[0].corrected.series, None);
+        assert!(revisions[0].corrected.contributors.is_empty());
+        // The typed citation is emptied too, as the usual correction
+        // here says.
+        let emptied = revisions[0].emptied();
+        assert_eq!(emptied.len(), 3, "{emptied:?}");
+        assert!(emptied.contains(&"Series") && emptied.contains(&"People"));
+        let page = review_page(&revisions);
+        assert!(page.contains("<div class=\"x\">Emptied: "), "{page}");
     }
 
     #[test]
@@ -592,8 +675,13 @@ mod tests {
             Err(Problem::NotCorrections)
         );
         assert_eq!(
-            read(b"{\"format\": \"works-read corrections\", \"version\": 2, \"corrections\": []}"),
-            Err(Problem::Version(2))
+            read(b"{\"format\": \"works-read corrections\", \"version\": 3, \"corrections\": []}"),
+            Err(Problem::Version(3))
+        );
+        // The first version meant something else by a field left out.
+        assert_eq!(
+            read(b"{\"format\": \"works-read corrections\", \"version\": 1, \"corrections\": []}"),
+            Err(Problem::Version(1))
         );
         // A word the file format does not have, a kind of work there
         // is not, and an identity that is not one.

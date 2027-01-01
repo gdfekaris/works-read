@@ -872,11 +872,11 @@ fn corrections_are_checked_first_and_made_only_when_asked() {
     let corrections = out.join("corrections.json");
     let write = |was: &str| {
         let text = format!(
-            "{{\"format\": \"works-read corrections\", \"version\": 1, \"corrections\": [\
-             {{\"work\": \"{work}\", \"was\": \"{was}\", \"type\": \"book\", \
+            "{{\"format\": \"works-read corrections\", \"version\": 2, \"corrections\": [\
+             {{\"work\": \"{work}\", \"was\": \"{was}\", \
              \"people\": [{{\"role\": \"author\", \"name\": \"Okafor, Ada\"}}], \
-             \"title\": \"The Salt Road\", \"publisher\": \"Harbor\", \"city\": \"Boston\", \
-             \"published\": \"2019\"}}]}}"
+             \"publisher\": \"Harbor\", \"city\": \"Boston\", \
+             \"published\": \"2019\", \"cite_as\": \"\"}}]}}"
         );
         std::fs::write(&corrections, text).unwrap();
     };
@@ -901,6 +901,7 @@ fn corrections_are_checked_first_and_made_only_when_asked() {
     )
     .unwrap();
     assert!(said.starts_with("1 corrections read."), "{said}");
+    assert!(said.contains("Correction 1 empties: Cite as"), "{said}");
     assert!(
         said.ends_with("Pass --apply to make the corrections."),
         "{said}"
