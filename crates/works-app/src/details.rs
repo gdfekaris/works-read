@@ -106,6 +106,18 @@ pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk
     citation.set(&cite(work, Style::Mla7));
     column.append(&citation);
 
+    if let Some(description) = &work.description {
+        column.append(
+            &gtk::Label::builder()
+                .label(description.as_str())
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .xalign(0.0)
+                .selectable(true)
+                .build(),
+        );
+    }
+
     if work.needs_review {
         let note = adw::Banner::builder().use_markup(false).build();
         note.set_title("Kept as written in the old list. It needs review.");
