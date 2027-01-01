@@ -195,6 +195,29 @@ fn an_added_book_is_read_as_typed() {
 }
 
 #[test]
+fn the_author_of_the_book_a_piece_is_in_can_be_given() {
+    let request = parse(args(&[
+        "add",
+        "--type",
+        "essay",
+        "--title",
+        "On Fog",
+        "--author",
+        "Okafor, Ada",
+        "--book-author",
+        "Reyes, Ben",
+        "--year-read",
+        "2026",
+    ]))
+    .unwrap();
+    let Command::Add(new) = request.command else {
+        panic!("not an add");
+    };
+    let roles: Vec<Role> = new.work.contributors.iter().map(|c| c.role).collect();
+    assert_eq!(roles, [Role::Author, Role::BookAuthor]);
+}
+
+#[test]
 fn the_folder_comes_from_the_first_choice_that_is_set() {
     let all = [
         ("WORKS_READ_DATA_DIR", "/env"),

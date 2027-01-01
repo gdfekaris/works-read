@@ -74,7 +74,8 @@ Options for add:
                            stands; repeat for more. The same goes for
   --editor, --translator, --illustrator, --introduction, --foreword, --afterword, --narrator,
   --director, --performer, and for a comic --writer, --artist,
-  --penciller, --inker, --colorist, --letterer
+  --penciller, --inker, --colorist, --letterer; and for a piece in
+  someone else's book, --book-author
   --publisher <text>       As printed, and
   --short-publisher <text> as a citation shortens it
   --city <text>
@@ -225,9 +226,11 @@ fn parse_add(options: &[(String, String)], flags: &[String]) -> Result<NewEntry,
         match option {
             "--author" | "--editor" | "--translator" | "--illustrator" | "--introduction"
             | "--foreword" | "--afterword" | "--narrator" | "--director" | "--performer"
-            | "--writer" | "--artist" | "--penciller" | "--inker" | "--colorist" | "--letterer" => {
+            | "--writer" | "--artist" | "--penciller" | "--inker" | "--colorist" | "--letterer"
+            | "--book-author" => {
                 let role: Role = option
                     .trim_start_matches("--")
+                    .replace('-', "_")
                     .parse()
                     .map_err(|_| format!("not understood: {option}"))?;
                 work.contributors.push(Contributor {

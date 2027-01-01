@@ -195,6 +195,10 @@ mod tests {
                 3,
                 "ad782d46e3d9cf14b18569ff3b486855bc00e4ac4cc66969ddc9135ad1401a6e",
             ),
+            (
+                4,
+                "0be1e9738760b5c39fad31b1000b3499abb3cba6f584528a9d300b20accf5880",
+            ),
         ];
         for (version, expected) in RELEASED {
             let step = MIGRATIONS.iter().find(|m| m.version == *version).unwrap();
