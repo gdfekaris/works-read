@@ -115,6 +115,20 @@ Every paragraph of an imported document is kept word for word. An
 entry is read into fields only if every part of it is recognised;
 otherwise it is kept exactly as written and marked for review.
 
+Many entries can be corrected at once from a corrections file, which
+says for each work what the form would hold once corrected. `revise`
+changes nothing unless `--apply` is given; with `--review` it writes a
+page showing each entry as it is and as it would become. Every
+correction passes the form's own checks, a work that has changed since
+the file was made refuses the whole file, and the corrections are made
+all together or not at all. The file's format is described at the top
+of `crates/works-core/src/library/revise.rs`.
+
+```sh
+cargo run -p works-cli -- revise ~/corrections.json --review ~/corrections.html
+cargo run -p works-cli -- revise ~/corrections.json --apply
+```
+
 Run it with no arguments for every command and option. Built this way
 it keeps its list in `~/.local/share/works-read`, which is not the
 folder the Flatpak uses; point it at another with `--data-dir`.

@@ -9,12 +9,13 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use works_core::export::{self, Arrangement, Options};
+use works_core::library::revise::{self, Corrections};
 use works_core::mla::{Style, cite};
 use works_core::paths::DataDir;
 use works_core::{
     BackupOutcome, Contributor, DataFile, Database, Date, Entry, FirstPublished, Format, Invalid,
     Isbn13, LegacyStatus, Line, PartialDate, PersonName, Prose, Rating, ReadingDetails, Role,
-    Timestamp, WorkDetails, Year,
+    Timestamp, Work, WorkDetails, Year,
 };
 use works_sandbox::Enforced;
 
@@ -48,6 +49,12 @@ Commands:
                    as-read, one-list, by-type, and by-category
   compare-documents <first.odt> <second.odt>
                    Say which entries of two such documents differ
+  revise <corrections.json> [--review <page.html>] [--apply]
+                   Check a file of corrections to works on the list
+                   and say what it would do, changing nothing. With
+                   --review, also write a page showing each entry as
+                   it is and as it would become. With --apply, make
+                   the corrections: all of them, or none
 
 Options for add:
   --title <text>           Required
@@ -131,6 +138,11 @@ enum Command {
         options: Options,
     },
     CompareDocuments(PathBuf, PathBuf),
+    Revise {
+        file: PathBuf,
+        review: Option<PathBuf>,
+        apply: bool,
+    },
     Backup,
 }
 
@@ -333,7 +345,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
                 let folder = args.next().ok_or("--data-dir needs a folder after it")?;
                 data_dir = Some(PathBuf::from(folder));
             }
-            "--reread" | "--new" | "--markdown" | "--no-hyphens" | "--no-counts" => {
+            "--reread" | "--new" | "--markdown" | "--no-hyphens" | "--no-counts" | "--apply" => {
                 flags.push(word.to_owned());
             }
             option if option.starts_with("--") => {
@@ -402,6 +414,19 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
             };
             Command::CheckDocument { file, review }
         }
+        "revise" => {
+            let file = file("a corrections file to read")?;
+            let review = match options.as_slice() {
+                [] => None,
+                [(option, page)] if option == "--review" => Some(PathBuf::from(page)),
+                [(option, _), ..] => return Err(format!("not understood: {option}")),
+            };
+            Command::Revise {
+                file,
+                review,
+                apply: flags.iter().any(|flag| flag == "--apply"),
+            }
+        }
         "add" => Command::Add(Box::new(parse_add(&options, &flags)?)),
         _ => return Err(format!("not understood: {name}")),
     };
@@ -417,6 +442,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
             .map(|(option, _)| option)
             .or(flags.iter().find(|flag| *flag != "--markdown")),
         Command::CheckDocument { .. } => flags.first(),
+        Command::Revise { .. } => flags.iter().find(|flag| *flag != "--apply"),
         Command::ExportDocument { .. } => flags
             .iter()
             .find(|flag| !["--no-hyphens", "--no-counts"].contains(&flag.as_str())),
@@ -528,7 +554,7 @@ fn writable(command: &Command, data: &Path) -> Vec<PathBuf> {
     let mut folders = vec![data.to_owned()];
     let written = match command {
         Command::Export(file) | Command::ExportDocument { file, .. } => Some(file),
-        Command::CheckDocument { review, .. } => review.as_ref(),
+        Command::CheckDocument { review, .. } | Command::Revise { review, .. } => review.as_ref(),
         _ => None,
     };
     if let Some(file) = written
@@ -748,6 +774,40 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
                     "  THE COUNTS DO NOT BALANCE."
                 }
             ))
+        }
+        Command::Revise {
+            file,
+            review,
+            apply,
+        } => {
+            let corrections = Corrections::read_from(&file)
+                .map_err(explain)?
+                .map_err(|problem| problem.to_string())?;
+            let works: Vec<Work> = (db.entries().map_err(explain)?.into_iter())
+                .map(|entry| entry.work)
+                .collect();
+            let revisions = corrections
+                .plan(&works)
+                .map_err(|problem| format!("{problem}\nNothing was changed."))?;
+            let mut said = vec![format!(
+                "{} corrections read. Each fits the list as it stands.",
+                revisions.len()
+            )];
+            if let Some(page) = review {
+                works_core::paths::write_new(&page, revise::review_page(&revisions).as_bytes())
+                    .map_err(explain)?;
+                said.push(format!("Wrote the review page to {}.", page.display()));
+            }
+            if apply {
+                let changes: Vec<_> = (revisions.into_iter())
+                    .map(|revision| (revision.work.id, revision.corrected))
+                    .collect();
+                db.revise(&changes, now).map_err(explain)?;
+                said.push(format!("Corrected {} works.", changes.len()));
+            } else {
+                said.push("Nothing was changed. Pass --apply to make the corrections.".into());
+            }
+            Ok(said.join("\n"))
         }
         Command::Backup => Ok(match backup.map_err(explain)? {
             BackupOutcome::Written(path) => format!("Wrote {}.", path.display()),

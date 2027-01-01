@@ -817,3 +817,97 @@ fn the_list_is_written_as_a_document_and_compared_with_the_one_it_came_from() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn corrections_are_checked_first_and_made_only_when_asked() {
+    let (data, out) = (temp_dir("revise-data"), temp_dir("revise-out"));
+    let written = "Okafor, Ada. *The Salt Road*. Boston: Harbor. 2019. Print.";
+    cli(
+        &data,
+        day(0),
+        &[
+            "add",
+            "--title",
+            "The Salt Road",
+            "--cite-as",
+            written,
+            "--year-read",
+            "2020",
+        ],
+    )
+    .unwrap();
+    let exported = out.join("list.json");
+    cli(&data, day(0), &["export", exported.to_str().unwrap()]).unwrap();
+    let work = DataFile::read_from(&exported).unwrap().works[0].uuid;
+
+    let corrections = out.join("corrections.json");
+    let write = |was: &str| {
+        let text = format!(
+            "{{\"format\": \"works-read corrections\", \"version\": 1, \"corrections\": [\
+             {{\"work\": \"{work}\", \"was\": \"{was}\", \"type\": \"book\", \
+             \"people\": [{{\"role\": \"author\", \"name\": \"Okafor, Ada\"}}], \
+             \"title\": \"The Salt Road\", \"publisher\": \"Harbor\", \"city\": \"Boston\", \
+             \"published\": \"2019\"}}]}}"
+        );
+        std::fs::write(&corrections, text).unwrap();
+    };
+    let file = corrections.to_str().unwrap();
+    let as_written = "2020 (1)\n  Okafor, Ada. The Salt Road. Boston: Harbor. 2019. Print.";
+
+    // A file made from another state of the list changes nothing,
+    // asked to or not.
+    write("Okafor, Ada. The Salt Road. Print.");
+    let refused = cli(&data, day(0), &["revise", file, "--apply"]).unwrap_err();
+    assert!(refused.contains("Correction 1 expects"), "{refused}");
+    assert!(refused.ends_with("Nothing was changed."), "{refused}");
+    assert_eq!(cli(&data, day(0), &["list"]).unwrap(), as_written);
+
+    // Checked, with a page to read, and still nothing changed.
+    write("Okafor, Ada. The Salt Road. Boston: Harbor. 2019. Print.");
+    let page = out.join("corrections.html");
+    let said = cli(
+        &data,
+        day(0),
+        &["revise", file, "--review", page.to_str().unwrap()],
+    )
+    .unwrap();
+    assert!(said.starts_with("1 corrections read."), "{said}");
+    assert!(
+        said.ends_with("Pass --apply to make the corrections."),
+        "{said}"
+    );
+    let page = std::fs::read_to_string(&page).unwrap();
+    assert!(page.contains("Boston: Harbor, 2019. Print."), "{page}");
+    assert_eq!(cli(&data, day(0), &["list"]).unwrap(), as_written);
+
+    let said = cli(&data, day(0), &["revise", file, "--apply"]).unwrap();
+    assert!(said.ends_with("Corrected 1 works."), "{said}");
+    assert_eq!(
+        cli(&data, day(0), &["list"]).unwrap(),
+        "2020 (1)\n  Okafor, Ada. The Salt Road. Boston: Harbor, 2019. Print."
+    );
+}
+
+#[test]
+fn a_corrections_command_is_read_with_its_options() {
+    assert_eq!(
+        parse(args(&["revise", "c.json", "--apply", "--review", "p.html"]))
+            .unwrap()
+            .command,
+        Command::Revise {
+            file: PathBuf::from("c.json"),
+            review: Some(PathBuf::from("p.html")),
+            apply: true,
+        }
+    );
+    assert!(parse(args(&["revise"])).is_err());
+    assert!(parse(args(&["revise", "c.json", "--markdown"])).is_err());
+    assert!(parse(args(&["list", "--apply"])).is_err());
+    let command = parse(args(&["revise", "/in/c.json", "--review", "/out/p.html"]))
+        .unwrap()
+        .command;
+    assert_eq!(
+        writable(&command, Path::new("/data")),
+        [PathBuf::from("/data"), PathBuf::from("/out")]
+    );
+}

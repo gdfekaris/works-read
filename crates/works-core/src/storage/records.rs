@@ -546,6 +546,17 @@ impl Database {
         Ok(())
     }
 
+    /// Replaces everything the owner can say about each of several
+    /// works: all of them, or if one cannot be written, none.
+    pub fn revise(&self, works: &[(WorkId, WorkDetails)], now: Timestamp) -> Result<(), Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (id, details) in works {
+            write_work(&tx, id.0, details, now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Replaces everything the owner can say about a reading.
     pub fn update_reading(
         &self,
