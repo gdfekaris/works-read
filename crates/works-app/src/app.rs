@@ -939,7 +939,7 @@ impl SimpleComponent for App {
     fn init_root() -> Self::Root {
         adw::ApplicationWindow::builder()
             .title("works-read")
-            .default_width(1190)
+            .default_width(1250)
             .default_height(836)
             .width_request(360)
             .height_request(360)
