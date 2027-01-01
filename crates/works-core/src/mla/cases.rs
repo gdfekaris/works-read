@@ -181,6 +181,9 @@ pub(crate) const FORMS_UNCHECKED: &[&str] = &[
     "A book whose title names another book",
     "A title with asterisks that mark nothing",
     "An older film watched on disc",
+    "An essay in a book by someone else",
+    "An essay in an edited edition of someone else's book",
+    "A book's author recorded on a book is left out",
     "An audiobook",
     "An audiobook on disc",
     "A translated audiobook",
@@ -210,8 +213,8 @@ fn case(name: &'static str, section: &'static str, work: Make, expected: &'stati
 /// Every golden case, grouped as the handbook groups its rules.
 pub(crate) fn all() -> Vec<Case> {
     use Role::{
-        Afterword, Artist, Colorist, Director, Editor, Foreword, Illustrator, Inker, Introduction,
-        Letterer, Narrator, Penciller, Performer, Translator, Writer,
+        Afterword, Artist, BookAuthor, Colorist, Director, Editor, Foreword, Illustrator, Inker,
+        Introduction, Letterer, Narrator, Penciller, Performer, Translator, Writer,
     };
     use WorkType::{
         Article, Essay, Film, Other, Performance, Poem, Recording, Story, Television, Web,
@@ -788,6 +791,44 @@ pub(crate) fn all() -> Vec<Case> {
             "3.6.4",
             book("S*T*A*R Charts * and Tables").author("Okafor, Ada"),
             "Okafor, Ada. *S*T*A*R Charts * and Tables*. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "An essay in a book by someone else",
+            "5.5.8",
+            Make::of(Essay, "On Fog")
+                .author("Okafor, Ada")
+                .within("Low Tide")
+                .by(BookAuthor, "Reyes, Ben")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("201-14"),
+            "Okafor, Ada. \"On Fog.\" *Low Tide*. By Ben Reyes. Boston: Harbor, 2019. 201-14. Print.",
+        ),
+        case(
+            "An essay in an edited edition of someone else's book",
+            "5.5.8",
+            Make::of(Essay, "Reading *Low Tide*")
+                .author("Okafor, Ada")
+                .first_published(1987)
+                .within("Low Tide")
+                .by(Editor, "Lund, Cy")
+                .by(BookAuthor, "Reyes, Ben")
+                .edition("2nd ed.")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("173-82")
+                .series("Harbor Critical Edition"),
+            "Okafor, Ada. \"Reading *Low Tide*.\" 1987. *Low Tide*. By Ben Reyes. Ed. Cy Lund. 2nd ed. Boston: Harbor, 2019. 173-82. Print. Harbor Critical Edition.",
+        ),
+        case(
+            "A book's author recorded on a book is left out",
+            "5.5.8",
+            book("Low Tide")
+                .author("Okafor, Ada")
+                .by(BookAuthor, "Reyes, Ben"),
+            "Okafor, Ada. *Low Tide*. Boston: Harbor, 2019. Print.",
         ),
         case(
             "A translated story in an anthology",

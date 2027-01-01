@@ -190,7 +190,7 @@ fn credit(label: &str, who: &[&PersonName]) -> Option<String> {
     Some(format!("{label} {}", names::series(&listed)))
 }
 
-/// The same for those who edited or translated a book: more than
+/// The same for those who wrote, edited, or translated a book: more than
 /// three are given as the first "et al.", as at the head of an entry
 /// (5.5.4). Performers are not cut short: which of them to name is
 /// the owner's choice.
@@ -565,6 +565,9 @@ fn in_collection(work: &WorkDetails, repeated: bool) -> Citation {
     credits(&mut entry, work, &[Role::Translator]);
     if let Some(collection) = &work.container_title {
         entry.element(&italic_title(collection.as_str()));
+        // A book by someone other than the piece's author names them
+        // after its title, before whoever edited it (5.5.8).
+        entry.optional(book_credit("By", &people(work, Role::BookAuthor)));
     }
     credits(
         &mut entry,
