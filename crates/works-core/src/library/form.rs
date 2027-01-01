@@ -87,7 +87,8 @@ impl Field {
         match (self, kind) {
             (Self::Title, _) => {
                 "The title as printed on the title page, without the subtitle. \
-                 The citation adds the italics or quotation marks."
+                 The citation adds the italics or quotation marks. If the title names a \
+                 book or a film, put *asterisks* around that name to set it apart."
             }
             (Self::Subtitle, _) => {
                 "What follows the title after a colon on the title page. Leave out the colon."

@@ -73,41 +73,107 @@ fn people(work: &WorkDetails, role: Role) -> Vec<&PersonName> {
         .collect()
 }
 
+/// A title as stretches of text, each marked or not as the title of
+/// a work published on its own that this title names (3.6.4). Such a
+/// title is written between asterisks: `On the Weather of *Low Tide*`.
+///
+/// A pair of asterisks marks a title only where it wraps whole words:
+/// the first has no letter or digit before it and no space after it,
+/// and the second the reverse. Any other asterisk is an asterisk, so
+/// a title that is spelled with them stays as it is.
+fn title_parts(text: &str) -> Vec<(&str, bool)> {
+    let opens = |at: usize| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + 1..].chars().next();
+        !before.is_some_and(char::is_alphanumeric)
+            && after.is_some_and(|c| !c.is_whitespace() && c != '*')
+    };
+    let closes = |at: usize| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + 1..].chars().next();
+        before.is_some_and(|c| !c.is_whitespace() && c != '*')
+            && !after.is_some_and(char::is_alphanumeric)
+    };
+    let stars: Vec<usize> = text.match_indices('*').map(|(at, _)| at).collect();
+    let mut parts = Vec::new();
+    let mut from = 0;
+    let mut next = 0;
+    while let Some(&open) = stars.get(next) {
+        next += 1;
+        if !opens(open) {
+            continue;
+        }
+        let Some(found) = stars[next..].iter().position(|&at| closes(at)) else {
+            break;
+        };
+        let close = stars[next + found];
+        parts.push((&text[from..open], false));
+        parts.push((&text[open + 1..close], true));
+        from = close + 1;
+        next += found + 1;
+    }
+    parts.push((&text[from..], false));
+    parts.retain(|(part, _)| !part.is_empty());
+    parts
+}
+
+/// A title without the asterisks that mark a title inside it.
+fn unmarked(text: &str) -> String {
+    title_parts(text)
+        .into_iter()
+        .map(|(part, _)| part)
+        .collect()
+}
+
 /// The title with its subtitle after a colon. A title that ends in a
 /// question or exclamation mark takes no colon after it.
 fn full_title(work: &WorkDetails) -> String {
     let title = work.title.as_str();
     match &work.subtitle {
-        Some(subtitle) if title.ends_with(['?', '!']) => format!("{title} {subtitle}"),
+        Some(subtitle) if unmarked(title).ends_with(['?', '!']) => format!("{title} {subtitle}"),
         Some(subtitle) => format!("{title}: {subtitle}"),
         None => title.to_owned(),
     }
 }
 
-/// A title of something published on its own, in italics (3.6.2).
+/// A title of something published on its own, in italics (3.6.2). A
+/// title it names is set apart by being left upright (3.6.4).
 fn italic_title(text: &str) -> Citation {
     let mut title = Citation::new();
-    title.push_italic(text);
+    for (part, named) in title_parts(text) {
+        if named {
+            title.push(part);
+        } else {
+            title.push_italic(part);
+        }
+    }
     title
 }
 
 /// A title of something published inside a larger work, in quotation
 /// marks, with the closing full stop inside them (3.6.3). Quotation
-/// marks within it become single ones (3.6.4).
+/// marks within it become single ones, and a title it names is in
+/// italics (3.6.4).
 fn quoted_title(text: &str) -> Citation {
-    let inner: String = text
-        .chars()
-        .map(|c| match c {
-            '"' => '\'',
-            '“' => '‘',
-            '”' => '’',
-            other => other,
-        })
-        .collect();
     let mut title = Citation::new();
     title.push("\"");
-    title.push(&inner);
-    if !inner.ends_with(['.', '?', '!']) {
+    for (part, named) in title_parts(text) {
+        let inner: String = part
+            .chars()
+            .map(|c| match c {
+                '"' => '\'',
+                '“' => '‘',
+                '”' => '’',
+                other => other,
+            })
+            .collect();
+        if named {
+            title.push_italic(&inner);
+        } else {
+            title.push(&inner);
+        }
+    }
+    if !unmarked(text).ends_with(['.', '?', '!']) {
         title.push(".");
     }
     title.push("\"");
@@ -122,6 +188,17 @@ fn credit(label: &str, who: &[&PersonName]) -> Option<String> {
     }
     let listed: Vec<String> = who.iter().map(|name| names::natural(name)).collect();
     Some(format!("{label} {}", names::series(&listed)))
+}
+
+/// The same for those who edited or translated a book: more than
+/// three are given as the first "et al.", as at the head of an entry
+/// (5.5.4). Performers are not cut short: which of them to name is
+/// the owner's choice.
+fn book_credit(label: &str, who: &[&PersonName]) -> Option<String> {
+    match who {
+        [first, _, _, _, ..] => Some(format!("{label} {} et al.", names::natural(first))),
+        _ => credit(label, who),
+    }
 }
 
 /// The roles credited after a title, each with its abbreviation.
@@ -148,7 +225,11 @@ fn credits(entry: &mut Entry, work: &WorkDetails, roles: &[Role]) {
         }
         done.push(role);
         if let Some((_, label)) = AFTER_TITLE.iter().find(|(r, _)| *r == role) {
-            entry.optional(credit(label, &people(work, role)));
+            let who = people(work, role);
+            entry.optional(match role {
+                Role::Editor | Role::Translator => book_credit(label, &who),
+                _ => credit(label, &who),
+            });
         }
     }
 }
@@ -418,6 +499,15 @@ fn close(entry: &mut Entry, work: &WorkDetails) {
     entry.optional(work.series.as_ref().map(ToString::to_string));
 }
 
+/// The year a work first appeared, when that is not the year of the
+/// edition in hand.
+fn first_year(work: &WorkDetails) -> Option<String> {
+    work.original_publication
+        .as_ref()
+        .map(ToString::to_string)
+        .filter(|first| Some(first) != year(work).as_ref())
+}
+
 /// A book (5.5).
 fn book(work: &WorkDetails, repeated: bool) -> Citation {
     let mut entry = Entry::new();
@@ -425,11 +515,7 @@ fn book(work: &WorkDetails, repeated: bool) -> Citation {
     entry.element(&italic_title(&full_title(work)));
     // A book published again gives its first year after the title
     // (5.5.16).
-    let reissued = work
-        .original_publication
-        .as_ref()
-        .filter(|first| Some(first.to_string()) != year(work));
-    entry.optional(reissued.map(ToString::to_string));
+    entry.optional(first_year(work));
     // A book-length work inside a larger volume, such as a novel in a
     // collected edition, keeps its italics, and the volume's title
     // follows (5.5.6).
@@ -474,6 +560,8 @@ fn in_collection(work: &WorkDetails, repeated: bool) -> Citation {
     let mut entry = Entry::new();
     lead(&mut entry, work, repeated);
     entry.element(&quoted_title(&full_title(work)));
+    // The year the piece first appeared may follow its title (5.5.6).
+    entry.optional(first_year(work));
     credits(&mut entry, work, &[Role::Translator]);
     if let Some(collection) = &work.container_title {
         entry.element(&italic_title(collection.as_str()));
@@ -576,6 +664,9 @@ fn film(work: &WorkDetails) -> Citation {
         work,
         &[Role::Director, Role::Performer, Role::Narrator],
     );
+    // A film seen in a later release gives the year it first came out
+    // before who released this one (5.7.3).
+    entry.optional(first_year(work));
     entry.text(&issuer(work));
     close(&mut entry, work);
     entry.out
@@ -658,6 +749,14 @@ fn generic(work: &WorkDetails, repeated: bool) -> Citation {
     let issued: Vec<String> = [who, when].into_iter().flatten().collect();
     if !issued.is_empty() {
         entry.text(&issued.join(", "));
+    } else if work
+        .medium
+        .as_ref()
+        .is_some_and(|medium| ["MS", "TS"].contains(&medium.as_str()))
+    {
+        // A manuscript or a typescript gives its date, and says so
+        // when it has none (5.7.12).
+        entry.text("N.d.");
     }
     close(&mut entry, work);
     entry.out
@@ -675,5 +774,41 @@ pub(super) fn cite(work: &WorkDetails, repeated: bool) -> Citation {
         WorkType::Performance => performance(work),
         WorkType::Television => broadcast(work),
         WorkType::Recording | WorkType::Other => generic(work, repeated),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{title_parts, unmarked};
+
+    #[test]
+    fn asterisks_mark_a_title_only_around_whole_words() {
+        for (title, parts) in [
+            ("Low Tide", vec![("Low Tide", false)]),
+            ("*Low Tide*", vec![("Low Tide", true)]),
+            (
+                "On *Low Tide*, Again",
+                vec![("On ", false), ("Low Tide", true), (", Again", false)],
+            ),
+            (
+                "*Low Tide* and *High Water*",
+                vec![("Low Tide", true), (" and ", false), ("High Water", true)],
+            ),
+            (
+                "Reyes's *Low Tide*?",
+                vec![("Reyes's ", false), ("Low Tide", true), ("?", false)],
+            ),
+            // Asterisks inside a word, alone, doubled, or unpaired.
+            ("S*T*A*R Charts", vec![("S*T*A*R Charts", false)]),
+            ("Charts * and Tables", vec![("Charts * and Tables", false)]),
+            ("Charts ** Tables", vec![("Charts ** Tables", false)]),
+            ("On *Low Tide", vec![("On *Low Tide", false)]),
+            ("Low Tide* Again", vec![("Low Tide* Again", false)]),
+            ("*", vec![("*", false)]),
+            ("", vec![]),
+        ] {
+            assert_eq!(title_parts(title), parts, "{title}");
+        }
+        assert_eq!(unmarked("On *Low Tide*, Again"), "On Low Tide, Again");
     }
 }

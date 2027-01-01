@@ -286,8 +286,8 @@ little as possible. Each claim below says how to check it.
 - **Stored text is never markup.** A citation is a list of spans, and
   each renderer (plain text, Markdown, HTML) escapes what it is given;
   the tests pass titles full of markup through each. The one notation
-  read from stored text is a pair of asterisks for italics in a citation
-  typed by hand.
+  read from stored text is a pair of asterisks: for italics in a citation
+  typed by hand, and around the name of a book that a title mentions.
 - **A document to import is read as untrusted**
   (`crates/works-core/src/import/odt.rs`). It is a zip archive of XML,
   so its size, the number of its members, and what any member unpacks

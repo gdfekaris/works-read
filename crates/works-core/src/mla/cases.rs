@@ -150,7 +150,7 @@ impl Make {
 pub(crate) const SECTIONS_CHECKED: &[&str] = &[
     "5.3.3", "5.3.4", "5.3.5", "5.4.2", "5.4.5", "5.4.6", "5.5.2", "5.5.3", "5.5.4", "5.5.5",
     "5.5.6", "5.5.9", "5.5.11", "5.5.12", "5.5.14", "5.5.23", "5.6.2", "5.7.1", "5.7.2", "5.7.3",
-    "5.7.4", "5.7.18",
+    "5.7.4", "5.7.12", "5.7.18",
 ];
 
 /// Cases whose form no guide showed, whatever their section: they
@@ -173,6 +173,14 @@ pub(crate) const FORMS_UNCHECKED: &[&str] = &[
     "A journal article read on the web",
     "Something of no listed kind, plainly",
     "A music recording, plainly",
+    "An essay first published earlier, in an anthology",
+    "A translated story first published earlier, in an anthology",
+    "An anthology with more than three editors",
+    "An essay whose title names a book",
+    "An essay whose whole title is a book's, in a book whose title names it",
+    "A book whose title names another book",
+    "A title with asterisks that mark nothing",
+    "An older film watched on disc",
     "An audiobook",
     "An audiobook on disc",
     "A translated audiobook",
@@ -699,6 +707,89 @@ pub(crate) fn all() -> Vec<Case> {
             "Okafor, Ada. \"On Fog.\" *Voices of the Coast*. Ed. Cy Lund. Boston: Harbor, 2019. 45-67. Print.",
         ),
         case(
+            "An essay first published earlier, in an anthology",
+            "5.5.6",
+            Make::of(Essay, "On Fog")
+                .author("Okafor, Ada")
+                .first_published(1988)
+                .within("Voices of the Coast")
+                .by(Editor, "Lund, Cy")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("45-67"),
+            "Okafor, Ada. \"On Fog.\" 1988. *Voices of the Coast*. Ed. Cy Lund. Boston: Harbor, 2019. 45-67. Print.",
+        ),
+        case(
+            "A translated story first published earlier, in an anthology",
+            "5.5.6",
+            Make::of(Story, "The Ferry")
+                .author("Varga, Ilse")
+                .first_published(1958)
+                .by(Translator, "Hale, Tom")
+                .within("Voices of the Coast")
+                .by(Editor, "Lund, Cy")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("83-88"),
+            "Varga, Ilse. \"The Ferry.\" 1958. Trans. Tom Hale. *Voices of the Coast*. Ed. Cy Lund. Boston: Harbor, 2019. 83-88. Print.",
+        ),
+        case(
+            "An anthology with more than three editors",
+            "5.5.4",
+            Make::of(Essay, "On Fog")
+                .author("Okafor, Ada")
+                .within("Voices of the Coast")
+                .by(Editor, "Lund, Cy")
+                .by(Editor, "Reyes, Ben")
+                .by(Editor, "Abbot, Di")
+                .by(Editor, "Hale, Tom")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("45-67"),
+            "Okafor, Ada. \"On Fog.\" *Voices of the Coast*. Ed. Cy Lund et al. Boston: Harbor, 2019. 45-67. Print.",
+        ),
+        case(
+            "An essay whose title names a book",
+            "3.6.4",
+            Make::of(Essay, "On the Weather of *Low Tide*")
+                .author("Okafor, Ada")
+                .within("Voices of the Coast")
+                .by(Editor, "Lund, Cy")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("45-67"),
+            "Okafor, Ada. \"On the Weather of *Low Tide*.\" *Voices of the Coast*. Ed. Cy Lund. Boston: Harbor, 2019. 45-67. Print.",
+        ),
+        case(
+            "An essay whose whole title is a book's, in a book whose title names it",
+            "3.6.4",
+            Make::of(Essay, "*Low Tide*")
+                .author("Okafor, Ada")
+                .within("Readings of Ben Reyes's *Low Tide*, New Edition")
+                .by(Editor, "Lund, Cy")
+                .city("Boston")
+                .short("Harbor")
+                .date("2019")
+                .at("5-22"),
+            "Okafor, Ada. \"*Low Tide*.\" *Readings of Ben Reyes's* Low Tide*, New Edition*. Ed. Cy Lund. Boston: Harbor, 2019. 5-22. Print.",
+        ),
+        case(
+            "A book whose title names another book",
+            "3.6.4",
+            book("A Reader's Guide to *Low Tide*").author("Okafor, Ada"),
+            "Okafor, Ada. *A Reader's Guide to* Low Tide. Boston: Harbor, 2019. Print.",
+        ),
+        case(
+            "A title with asterisks that mark nothing",
+            "3.6.4",
+            book("S*T*A*R Charts * and Tables").author("Okafor, Ada"),
+            "Okafor, Ada. *S*T*A*R Charts * and Tables*. Boston: Harbor, 2019. Print.",
+        ),
+        case(
             "A translated story in an anthology",
             "5.5.6",
             Make::of(Story, "The Ferry")
@@ -922,6 +1013,18 @@ pub(crate) fn all() -> Vec<Case> {
             "*Low Tide*. Dir. Ben Reyes. Harbor Pictures, 2010. DVD.",
         ),
         case(
+            "An older film watched on disc",
+            "5.7.3",
+            Make::of(Film, "Low Tide")
+                .by(Director, "Reyes, Ben")
+                .by(Performer, "Okafor, Ada")
+                .first_published(1951)
+                .short("Harbor Pictures")
+                .date("2010")
+                .medium("DVD"),
+            "*Low Tide*. Dir. Ben Reyes. Perf. Ada Okafor. 1951. Harbor Pictures, 2010. DVD.",
+        ),
+        case(
             "A play seen on stage",
             "5.7.4",
             Make::of(Performance, "The Ferry")
@@ -982,6 +1085,23 @@ pub(crate) fn all() -> Vec<Case> {
                 .date("1890")
                 .medium("Map"),
             "Harbor Historical Society. *Harbor Chart No. 4*. 1890. Map.",
+        ),
+        case(
+            "An unpublished typescript with no date",
+            "5.7.12",
+            Make::of(Other, "Notes on the Harbor")
+                .author("Reyes, Ben")
+                .medium("TS"),
+            "Reyes, Ben. *Notes on the Harbor*. N.d. TS.",
+        ),
+        case(
+            "An unpublished manuscript",
+            "5.7.12",
+            Make::of(Other, "Notes on the Harbor")
+                .author("Reyes, Ben")
+                .date("1890")
+                .medium("MS"),
+            "Reyes, Ben. *Notes on the Harbor*. 1890. MS.",
         ),
         // A citation typed by hand.
         case(
