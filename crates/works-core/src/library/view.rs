@@ -268,6 +268,13 @@ pub fn years(entries: &[Entry]) -> Vec<(Year, usize)> {
     counts.into_iter().rev().collect()
 }
 
+/// Whether the choice to show only what needs review is worth
+/// offering: something needs review, or the choice is on and has to
+/// stay in reach to be turned off.
+pub fn review_offered(entries: &[Entry], options: &Options) -> bool {
+    options.review_only || entries.iter().any(|entry| entry.work.details.needs_review)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,6 +471,22 @@ mod tests {
         // A search of nothing, or of punctuation alone, shows everything.
         assert_eq!(found("").len(), 5);
         assert_eq!(found("  -- ").len(), 5);
+    }
+
+    #[test]
+    fn review_is_offered_only_while_it_is_of_use() {
+        let mut entries = list();
+        assert!(review_offered(&entries, &Options::default()));
+        for entry in &mut entries {
+            entry.work.details.needs_review = false;
+        }
+        assert!(!review_offered(&entries, &Options::default()));
+        // Left on, it stays in reach so that it can be turned off.
+        let on = Options {
+            review_only: true,
+            ..Options::default()
+        };
+        assert!(review_offered(&entries, &on));
     }
 
     #[test]

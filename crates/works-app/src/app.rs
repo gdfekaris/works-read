@@ -239,6 +239,8 @@ pub struct App {
     nothing_found: adw::StatusPage,
     title: adw::WindowTitle,
     years: gtk::DropDown,
+    /// The choice to show only what needs review.
+    review: gtk::CheckButton,
     toasts: adw::ToastOverlay,
     /// The trash's window while it is open, and the rows in it.
     trash: Option<(adw::Dialog, gtk::ListBox)>,
@@ -371,6 +373,9 @@ impl App {
         if self.options.grouping == Grouping::Category {
             count = self.shown().len().min(count);
         }
+        // With nothing left to review, the choice would only be clutter.
+        self.review
+            .set_visible(view::review_offered(&self.entries, &self.options));
         let total = self.entries.len();
         self.title.set_subtitle(&match (total, count) {
             (0, _) => String::new(),
@@ -1212,6 +1217,7 @@ impl SimpleComponent for App {
             nothing_found,
             title,
             years,
+            review,
             toasts,
             trash: None,
             form: None,

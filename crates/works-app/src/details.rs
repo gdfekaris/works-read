@@ -196,9 +196,15 @@ pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk
         column.append(&people);
     }
 
+    // The wording in the old document is kept for good, but it is not
+    // part of the entry as it now stands, so it waits behind a row the
+    // owner opens.
     if let Some(original) = original {
-        let old = group("In the Old List");
-        old.add(&field("As written", original));
+        let row = adw::ExpanderRow::builder().use_markup(false).build();
+        row.set_title("In the Old List");
+        row.add_row(&field("As written", original));
+        let old = adw::PreferencesGroup::new();
+        old.add(&row);
         column.append(&old);
     }
 
