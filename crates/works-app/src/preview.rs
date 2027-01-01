@@ -9,7 +9,8 @@
 //! - `WORKS_READ_PREVIEW_DO`: what to do first, separated by commas:
 //!   `search:words`, `select:N` (the Nth entry shown, from 0),
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
-//!   `save`, `keep`, `key`, `usekey`, `draft:FILE;FILE`, `size:WxH`.
+//!   `chosen`, `all`, `save`, `keep`, `key`, `usekey`,
+//!   `draft:FILE;FILE`, `size:WxH`.
 //!   `dark` asks for the dark look.
 //! - `WORKS_READ_PREVIEW_CSS`: a stylesheet to lay over the app's own,
 //!   for trying a look. It must be inside the data folder too.
@@ -86,7 +87,8 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "review" => Some(Msg::OnlyReview(true)),
             "trash" => Some(Msg::ShowTrash),
             "delete" => Some(Msg::DeleteSelected),
-            "copy" => Some(Msg::CopyShown),
+            "chosen" => Some(Msg::ShowPage(crate::app::Page::Chosen)),
+            "all" => Some(Msg::ChosenAddShown),
             "add" => Some(Msg::Add),
             "edit" => Some(Msg::Edit),
             "save" => Some(Msg::FormSave),

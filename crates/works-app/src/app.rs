@@ -21,6 +21,7 @@ use works_core::{
 use works_keys::{ApiKey, KdfParams, Passphrase, Session};
 use works_sandbox::Enforced;
 
+use crate::chosen_page;
 use crate::citation::CitationText;
 use crate::details;
 use crate::export_page::{self, Choice, FileKind};
@@ -104,7 +105,12 @@ pub enum Msg {
     /// The entry's page was left, on a narrow window.
     Closed,
     CopySelected,
-    CopyShown,
+    /// Copy the citations gathered on the page for them.
+    ChosenCopy,
+    ChosenRemove(WorkId),
+    ChosenClear,
+    /// Gather every entry the list shows.
+    ChosenAddShown,
     DeleteSelected,
     Restore(ReadingId),
     ShowTrash,
@@ -198,6 +204,8 @@ pub enum Page {
     People,
     Categories,
     Export,
+    /// Citations gathered from the list, to copy together.
+    Chosen,
     /// The API key and the month's spending.
     Key,
     /// The models at work on photos, then what each read.
@@ -228,6 +236,9 @@ pub struct App {
     originals: BTreeMap<ReadingId, String>,
     options: Options,
     selected: Option<ReadingId>,
+    /// The works whose citations are gathered to copy together, in the
+    /// order chosen. Kept until cleared or the app is closed.
+    chosen: Vec<WorkId>,
     window: adw::ApplicationWindow,
     list: List,
     split: adw::NavigationSplitView,
@@ -344,6 +355,39 @@ impl App {
             .flat_map(|section| section.rows)
             .filter_map(|row| self.entries.get(row))
             .collect()
+    }
+
+    /// The citations gathered to copy, each with its work.
+    fn chosen_citations(&self) -> Vec<(WorkId, Citation)> {
+        view::chosen(&self.entries, &self.chosen)
+            .into_iter()
+            .map(|entry| (entry.work.id, cite(&entry.work.details, Style::Mla7)))
+            .collect()
+    }
+
+    /// Adds a work to those gathered, unless it is there already.
+    fn choose(&mut self, work: WorkId) -> bool {
+        let new = !self.chosen.contains(&work);
+        if new {
+            self.chosen.push(work);
+        }
+        new
+    }
+
+    /// Draws the page of gathered citations again, if it is open.
+    fn refresh_chosen(&mut self, sender: &ComponentSender<Self>) {
+        // A work deleted since it was chosen is forgotten here.
+        self.chosen = self
+            .chosen_citations()
+            .into_iter()
+            .map(|(work, _)| work)
+            .collect();
+        // Only its content is set: on a narrow window the page may be
+        // out of sight behind the list, and should stay there.
+        if self.page == Some(Page::Chosen) {
+            let page = chosen_page::page(&self.chosen_citations(), sender);
+            self.entry_page.set_child(Some(&page));
+        }
     }
 
     fn entry(&self, reading: ReadingId) -> Option<&Entry> {
@@ -481,11 +525,18 @@ impl App {
                     sender,
                 ))
             }),
+            Page::Chosen => Ok(chosen_page::page(&self.chosen_citations(), sender)),
             // Built where the trial starts and ends, not from here.
             Page::Trial => return,
         };
         match built {
             Ok(widget) => {
+                if page == Page::Chosen {
+                    // With no entry selected, a click on any entry is
+                    // a new selection, and so is heard.
+                    self.selected = None;
+                    self.list.unselect();
+                }
                 self.form = None;
                 self.page = Some(page);
                 self.entry_page.set_child(Some(&widget));
@@ -1030,7 +1081,7 @@ impl SimpleComponent for App {
         let main_popover = gtk::Popover::builder().child(&menu_box).build();
         for (label, message) in [
             ("Add from Photos…", (|| Msg::IntakeChoose) as fn() -> Msg),
-            ("Copy the Citations Shown", || Msg::CopyShown),
+            ("Copy Selected Citations", || Msg::ShowPage(Page::Chosen)),
             ("Publishers", || Msg::ShowPage(Page::Publishers)),
             ("People", || Msg::ShowPage(Page::People)),
             ("Categories", || Msg::ShowPage(Page::Categories)),
@@ -1208,6 +1259,7 @@ impl SimpleComponent for App {
             originals,
             options: Options::default(),
             selected: None,
+            chosen: Vec::new(),
             window: window.clone(),
             list,
             split,
@@ -1302,6 +1354,29 @@ impl SimpleComponent for App {
                     self.refresh();
                 }
             }
+            Msg::Selected(reading) if self.page == Some(Page::Chosen) => {
+                // While citations are being gathered, a click on an
+                // entry adds it and leaves the page open.
+                let Some(work) = reading.and_then(|id| self.entry(id)).map(|e| e.work.id) else {
+                    return;
+                };
+                let new = self.choose(work);
+                // Unselected again, so that the next click is heard
+                // even on the same entry.
+                self.list.unselect();
+                if !new {
+                    return self.say("That citation is already selected.");
+                }
+                if self.split.is_collapsed() {
+                    // The page is out of sight behind the list.
+                    let toast = plain_toast(&format!("Selected; {} so far.", self.chosen.len()));
+                    toast.set_button_label(Some("Show"));
+                    let s = sender.clone();
+                    toast.connect_button_clicked(move |_| s.input(Msg::ShowPage(Page::Chosen)));
+                    self.toasts.add_toast(toast);
+                }
+                self.refresh_chosen(&sender);
+            }
             Msg::Selected(reading) => {
                 // Choosing another entry leaves the form, saving
                 // nothing; choosing none leaves it open.
@@ -1325,6 +1400,9 @@ impl SimpleComponent for App {
                     self.split.set_show_content(true);
                 }
             }
+            // Going back to the list on a narrow window is how more
+            // citations are gathered there; the page stays open.
+            Msg::Closed if self.page == Some(Page::Chosen) => {}
             Msg::Closed => {
                 // Going back from the form leaves it, saving nothing.
                 if self.page.is_some() {
@@ -1896,13 +1974,28 @@ impl SimpleComponent for App {
                     .map(|entry| cite(&entry.work.details, Style::Mla7));
                 self.copy(citation.as_slice());
             }
-            Msg::CopyShown => {
+            Msg::ChosenCopy => {
                 let citations: Vec<Citation> = self
-                    .shown()
-                    .iter()
-                    .map(|entry| cite(&entry.work.details, Style::Mla7))
+                    .chosen_citations()
+                    .into_iter()
+                    .map(|(_, citation)| citation)
                     .collect();
                 self.copy(&citations);
+            }
+            Msg::ChosenRemove(work) => {
+                self.chosen.retain(|chosen| *chosen != work);
+                self.refresh_chosen(&sender);
+            }
+            Msg::ChosenClear => {
+                self.chosen.clear();
+                self.refresh_chosen(&sender);
+            }
+            Msg::ChosenAddShown => {
+                let shown: Vec<WorkId> = self.shown().iter().map(|e| e.work.id).collect();
+                for work in shown {
+                    self.choose(work);
+                }
+                self.refresh_chosen(&sender);
             }
             Msg::DeleteSelected => {
                 let (Some(db), Some(reading)) = (&self.db, self.selected) else {

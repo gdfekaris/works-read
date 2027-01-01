@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod chosen_page;
 mod citation;
 mod details;
 mod export_page;

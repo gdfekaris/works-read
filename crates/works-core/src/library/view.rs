@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::export::type_heading;
 use crate::mla::{alphabetical, letters, title_key};
 use crate::model::{Entry, PersonName};
-use crate::{WorkType, Year};
+use crate::{WorkId, WorkType, Year};
 
 /// What the headings of the list are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -275,6 +275,16 @@ pub fn review_offered(entries: &[Entry], options: &Options) -> bool {
     options.review_only || entries.iter().any(|entry| entry.work.details.needs_review)
 }
 
+/// The entries for the works chosen, in the order chosen. A work read
+/// more than once is given once, and a work no longer on the list is
+/// passed over.
+pub fn chosen<'a>(entries: &'a [Entry], works: &[WorkId]) -> Vec<&'a Entry> {
+    works
+        .iter()
+        .filter_map(|work| entries.iter().find(|entry| entry.work.id == *work))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +481,17 @@ mod tests {
         // A search of nothing, or of punctuation alone, shows everything.
         assert_eq!(found("").len(), 5);
         assert_eq!(found("  -- ").len(), 5);
+    }
+
+    #[test]
+    fn chosen_works_come_in_the_order_chosen_and_once_each() {
+        let entries = list();
+        let (first, last) = (entries[0].work.id, entries[entries.len() - 1].work.id);
+        let gone = WorkId(i64::MAX);
+        let found = chosen(&entries, &[last, gone, first]);
+        let works: Vec<WorkId> = found.iter().map(|entry| entry.work.id).collect();
+        assert_eq!(works, [last, first]);
+        assert!(chosen(&entries, &[]).is_empty());
     }
 
     #[test]
