@@ -59,16 +59,31 @@ pub fn page(chosen: &[(WorkId, Citation)], sender: &ComponentSender<App>) -> gtk
         .build();
     let s = sender.clone();
     all.connect_clicked(move |_| s.input(Msg::ChosenAddShown));
+    let sort = gtk::Button::builder()
+        .label("Sort by Author")
+        .tooltip_text("Put them in alphabetical order, as in a list of works cited")
+        .sensitive(chosen.len() > 1)
+        .build();
+    let s = sender.clone();
+    sort.connect_clicked(move |_| s.input(Msg::ChosenSort));
     let clear = gtk::Button::builder()
         .label("Clear")
         .sensitive(!chosen.is_empty())
         .build();
     let s = sender.clone();
     clear.connect_clicked(move |_| s.input(Msg::ChosenClear));
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    buttons.append(&copy);
-    buttons.append(&all);
-    buttons.append(&clear);
+    // The buttons go onto a second line where the pane is narrow.
+    let buttons = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(8)
+        .row_spacing(8)
+        .max_children_per_line(4)
+        .homogeneous(false)
+        .build();
+    buttons.insert(&copy, -1);
+    buttons.insert(&all, -1);
+    buttons.insert(&sort, -1);
+    buttons.insert(&clear, -1);
     column.append(&buttons);
 
     if chosen.is_empty() {

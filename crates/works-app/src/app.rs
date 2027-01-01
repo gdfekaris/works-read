@@ -109,6 +109,8 @@ pub enum Msg {
     ChosenCopy,
     ChosenRemove(WorkId),
     ChosenClear,
+    /// Put the gathered citations in alphabetical order.
+    ChosenSort,
     /// Gather every entry the list shows.
     ChosenAddShown,
     DeleteSelected,
@@ -1984,6 +1986,10 @@ impl SimpleComponent for App {
             }
             Msg::ChosenRemove(work) => {
                 self.chosen.retain(|chosen| *chosen != work);
+                self.refresh_chosen(&sender);
+            }
+            Msg::ChosenSort => {
+                self.chosen = view::chosen_alphabetically(&self.entries, &self.chosen);
                 self.refresh_chosen(&sender);
             }
             Msg::ChosenClear => {

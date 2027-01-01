@@ -285,6 +285,14 @@ pub fn chosen<'a>(entries: &'a [Entry], works: &[WorkId]) -> Vec<&'a Entry> {
         .collect()
 }
 
+/// The works chosen, put in the order of an alphabetical list of
+/// works: by author, and by title where there is none.
+pub fn chosen_alphabetically(entries: &[Entry], works: &[WorkId]) -> Vec<WorkId> {
+    let mut found = chosen(entries, works);
+    found.sort_by(|a, b| alphabetical(&a.work.details, &b.work.details));
+    found.into_iter().map(|entry| entry.work.id).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,6 +500,24 @@ mod tests {
         let works: Vec<WorkId> = found.iter().map(|entry| entry.work.id).collect();
         assert_eq!(works, [last, first]);
         assert!(chosen(&entries, &[]).is_empty());
+    }
+
+    #[test]
+    fn chosen_works_can_be_put_in_alphabetical_order() {
+        let entries = list();
+        let mut all: Vec<WorkId> = entries.iter().map(|entry| entry.work.id).collect();
+        all.dedup();
+        all.reverse();
+        let sorted = chosen_alphabetically(&entries, &all);
+        assert_eq!(sorted.len(), all.len());
+        let found = chosen(&entries, &sorted);
+        assert!(
+            found
+                .windows(2)
+                .all(|pair| alphabetical(&pair[0].work.details, &pair[1].work.details).is_le())
+        );
+        // The order chosen was not alphabetical to begin with.
+        assert_ne!(sorted, all);
     }
 
     #[test]
