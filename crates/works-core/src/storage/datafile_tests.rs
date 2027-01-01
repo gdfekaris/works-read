@@ -78,7 +78,7 @@ fn built() -> Database {
 const GOLDEN_V2: &str = include_str!("testdata/data_v2.json");
 
 #[test]
-fn the_second_versions_file_reads_in_and_writes_out_unchanged() {
+fn the_second_versions_file_reads_in_and_is_written_out_in_the_newest() {
     assert!(GOLDEN_V2.contains("\"foreword\"") && GOLDEN_V2.contains("\"afterword\""));
     let file = DataFile::from_json(GOLDEN_V2.as_bytes()).unwrap();
     assert_eq!(file.version, 2);
@@ -86,16 +86,38 @@ fn the_second_versions_file_reads_in_and_writes_out_unchanged() {
     db.import(&file).unwrap();
     db.check().unwrap();
     let again = db.export(file.exported_at).unwrap();
+    let mut newest = file.clone();
+    newest.version = VERSION;
+    assert_eq!(again, newest);
+    assert_eq!(
+        again.to_json().unwrap(),
+        GOLDEN_V2.replace("\"version\": 2", "\"version\": 3")
+    );
+}
+
+/// The same list in the format's third version, which adds the author
+/// of the book a piece is in.
+const GOLDEN_V3: &str = include_str!("testdata/data_v3.json");
+
+#[test]
+fn the_third_versions_file_reads_in_and_writes_out_unchanged() {
+    assert!(GOLDEN_V3.contains("\"book_author\""));
+    let file = DataFile::from_json(GOLDEN_V3.as_bytes()).unwrap();
+    assert_eq!(file.version, 3);
+    let db = Database::open_in_memory().unwrap();
+    db.import(&file).unwrap();
+    db.check().unwrap();
+    let again = db.export(file.exported_at).unwrap();
     assert_eq!(again, file);
     let text = again.to_json().unwrap();
-    if std::env::var_os("WORKS_WRITE_GOLDEN_V2").is_some() {
+    if std::env::var_os("WORKS_WRITE_GOLDEN_V3").is_some() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/storage/testdata/data_v2.json"
+            "/src/storage/testdata/data_v3.json"
         );
         std::fs::write(path, &text).unwrap();
     }
-    assert_eq!(text, GOLDEN_V2);
+    assert_eq!(text, GOLDEN_V3);
 }
 
 #[test]
@@ -120,7 +142,7 @@ fn the_first_versions_file_reads_in_and_writes_out_unchanged() {
     newest.version = VERSION;
     assert_eq!(again, newest);
     let text = again.to_json().unwrap();
-    assert_eq!(text, GOLDEN.replace("\"version\": 1", "\"version\": 2"));
+    assert_eq!(text, GOLDEN.replace("\"version\": 1", "\"version\": 3"));
 
     // And the app sees in it what the file says.
     let entries = db.entries().unwrap();
@@ -418,8 +440,8 @@ fn files_that_are_not_ours_are_told_apart() {
         DataFileProblem::NotOurs
     );
     assert_eq!(
-        problem(&GOLDEN.replace("\"version\": 1", "\"version\": 3")),
-        DataFileProblem::Newer { found: 3 }
+        problem(&GOLDEN.replace("\"version\": 1", "\"version\": 4")),
+        DataFileProblem::Newer { found: 4 }
     );
     assert!(matches!(problem(""), DataFileProblem::Unreadable { .. }));
     assert!(matches!(

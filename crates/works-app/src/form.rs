@@ -66,6 +66,7 @@ const ROLE_NAMES: &[(&str, Role)] = &[
     ("Introduction by", Role::Introduction),
     ("Foreword by", Role::Foreword),
     ("Afterword by", Role::Afterword),
+    ("Author of the book it is in", Role::BookAuthor),
     ("Narrator", Role::Narrator),
     ("Director", Role::Director),
     ("Performer", Role::Performer),

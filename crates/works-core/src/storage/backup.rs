@@ -410,6 +410,10 @@ mod tests {
             },
             Migration {
                 version: 4,
+                sql: MIGRATIONS[3].sql,
+            },
+            Migration {
+                version: 5,
                 sql: "ALTER TABLE category ADD COLUMN colour TEXT;",
             },
         ];
@@ -421,12 +425,12 @@ mod tests {
         assert!(!dir.backups().exists());
 
         let db = Database::open_with(&dir, now(), later).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 4);
+        assert_eq!(db.schema_version().unwrap(), 5);
         drop(db);
-        let name = "before-upgrade-v3-2026-12-30T14-05-09Z.sqlite";
+        let name = "before-upgrade-v4-2026-12-30T14-05-09Z.sqlite";
         assert_eq!(names(&dir.backups()), [name]);
         let copy = Connection::open(dir.backups().join(name)).unwrap();
-        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 3);
+        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 4);
         drop(copy);
         assert_eq!(works_in(&dir.backups().join(name)), 1);
         let mode = std::fs::metadata(dir.backups())
@@ -501,7 +505,7 @@ mod tests {
         assert!(db.add_entry(&later, &full_reading(), now()).is_err());
         drop(db);
 
-        let db = Database::open(&dir, now()).unwrap();
+        let db = Database::open_with(&dir, now(), &MIGRATIONS[..3]).unwrap();
         assert_eq!(db.schema_version().unwrap(), 3);
         db.check().unwrap();
         assert_eq!(db.entries().unwrap(), before);
@@ -514,6 +518,49 @@ mod tests {
                 .contributors
                 .iter()
                 .any(|c| c.role == Role::Afterword)
+        }));
+        drop(db);
+        std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    /// The same for the upgrade that adds the author of the book a
+    /// piece is in.
+    #[test]
+    fn credits_survive_the_upgrade_that_adds_the_books_author() {
+        use crate::storage::records_tests::{full_reading, full_work};
+        use crate::{Contributor, Role};
+
+        let dir = temp_data("backup-upgrade-book-author");
+        let db = Database::open_with(&dir, now(), &MIGRATIONS[..3]).unwrap();
+        let work = full_work();
+        db.add_entry(&work, &full_reading(), now()).unwrap();
+        let before = db.entries().unwrap();
+        assert!(!before[0].work.details.contributors.is_empty());
+        // The older list of roles does not know the role.
+        let mut later = work.clone();
+        later.title = crate::Line::new("Another Book").unwrap();
+        later.isbn13 = None;
+        let name = later.contributors[0].name.clone();
+        later.contributors.push(Contributor {
+            name,
+            role: Role::BookAuthor,
+        });
+        assert!(db.add_entry(&later, &full_reading(), now()).is_err());
+        drop(db);
+
+        let db = Database::open(&dir, now()).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 4);
+        db.check().unwrap();
+        assert_eq!(db.entries().unwrap(), before);
+        db.add_entry(&later, &full_reading(), now()).unwrap();
+        let entries = db.entries().unwrap();
+        assert!(entries.iter().any(|entry| {
+            entry
+                .work
+                .details
+                .contributors
+                .iter()
+                .any(|c| c.role == Role::BookAuthor)
         }));
         drop(db);
         std::fs::remove_dir_all(dir.path()).unwrap();

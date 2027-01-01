@@ -97,6 +97,8 @@ words! {
     /// What a person did on a work.
     Role {
         Author => "author",
+        // Whoever wrote the book that a piece by someone else is in.
+        BookAuthor => "book_author",
         Editor => "editor",
         Translator => "translator",
         Illustrator => "illustrator",
@@ -181,7 +183,7 @@ mod tests {
         }
         assert_eq!(WorkType::ALL.len(), 11);
         assert_eq!(Format::ALL.len(), 3);
-        assert_eq!(Role::ALL.len(), 16);
+        assert_eq!(Role::ALL.len(), 17);
     }
 
     #[test]

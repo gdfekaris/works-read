@@ -173,9 +173,10 @@ CREATE TABLE "work_contributor" (
     position  INTEGER NOT NULL CHECK (position >= 0),
     person_id INTEGER NOT NULL REFERENCES person (id),
     role      TEXT NOT NULL CHECK (role IN (
-        'author', 'editor', 'translator', 'illustrator', 'narrator',
-        'introduction', 'foreword', 'afterword', 'director', 'performer',
-        'writer', 'artist', 'penciller', 'inker', 'colorist', 'letterer')),
+        'author', 'book_author', 'editor', 'translator', 'illustrator',
+        'narrator', 'introduction', 'foreword', 'afterword', 'director',
+        'performer', 'writer', 'artist', 'penciller', 'inker', 'colorist',
+        'letterer')),
     PRIMARY KEY (work_id, position),
     UNIQUE (work_id, person_id, role)
 ) STRICT;
