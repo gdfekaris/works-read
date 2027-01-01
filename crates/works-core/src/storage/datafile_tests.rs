@@ -120,7 +120,7 @@ fn the_third_versions_file_reads_in_and_is_written_out_in_the_newest() {
 }
 
 /// The same list in the format's fourth version, which adds a
-/// description to each work.
+/// description to each work. Released: never rewritten.
 const GOLDEN_V4: &str = include_str!("testdata/data_v4.json");
 
 #[test]
@@ -133,15 +133,7 @@ fn the_fourth_versions_file_reads_in_and_writes_out_unchanged() {
     db.check().unwrap();
     let again = db.export(file.exported_at).unwrap();
     assert_eq!(again, file);
-    let text = again.to_json().unwrap();
-    if std::env::var_os("WORKS_WRITE_GOLDEN_V4").is_some() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/storage/testdata/data_v4.json"
-        );
-        std::fs::write(path, &text).unwrap();
-    }
-    assert_eq!(text, GOLDEN_V4);
+    assert_eq!(again.to_json().unwrap(), GOLDEN_V4);
 }
 
 #[test]
