@@ -99,6 +99,7 @@ pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk
         .margin_bottom(24)
         .margin_start(18)
         .margin_end(18)
+        .css_classes(["details"])
         .build();
 
     let citation = CitationText::new();
@@ -114,6 +115,7 @@ pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk
                 .wrap_mode(gtk::pango::WrapMode::WordChar)
                 .xalign(0.0)
                 .selectable(true)
+                .css_classes(["details-description"])
                 .build(),
         );
     }

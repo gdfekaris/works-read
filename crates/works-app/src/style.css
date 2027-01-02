@@ -63,6 +63,23 @@ listview.entries > row:selected {
   font-size: 1.42em;
 }
 
+/* What is said about an entry under its citation is set in the same
+   face: the description, and each fact with the small name over it. */
+.details-description,
+.details row.property .title,
+.details row.property .subtitle {
+  font-family: "EB Garamond", "Liberation Serif", "DejaVu Serif", serif;
+}
+
+.details-description,
+.details row.property .subtitle {
+  font-size: 1.26em;
+}
+
+.details row.property .title {
+  font-size: 1.08em;
+}
+
 /* A heading over a stretch of the list, cut like an inscription. */
 .list-heading {
   font-family: "Cinzel", "Liberation Serif", "DejaVu Serif", serif;
