@@ -353,7 +353,7 @@ pub(crate) mod tests {
             std::fs::write(path, &text).unwrap();
         }
         assert_eq!(text, include_str!("expected_schema.sql"));
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 6);
     }
 
     #[test]

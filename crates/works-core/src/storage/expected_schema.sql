@@ -44,10 +44,10 @@ CREATE TABLE legacy_entry (
     UNIQUE (source_hash, position)
 ) STRICT;
 
-CREATE TABLE model_usage (
+CREATE TABLE "model_usage" (
     id                 INTEGER PRIMARY KEY,
     at                 TEXT NOT NULL CHECK (length(at) = 20),
-    task               TEXT NOT NULL CHECK (task IN ('test', 'extract', 'compare')),
+    task               TEXT NOT NULL CHECK (task IN ('test', 'extract', 'compare', 'describe')),
     -- The model asked for, then the model that answered, as the reply
     -- names it.
     model              TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 100),

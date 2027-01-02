@@ -13,10 +13,12 @@ pub enum Task {
     Extract,
     /// Trying a model on the owner's sample photos.
     Compare,
+    /// Writing a description and categories for one work.
+    Describe,
 }
 
 impl Task {
-    pub const ALL: [Self; 3] = [Self::Test, Self::Extract, Self::Compare];
+    pub const ALL: [Self; 4] = [Self::Test, Self::Extract, Self::Compare, Self::Describe];
 
     /// The word stored for it.
     pub const fn as_str(self) -> &'static str {
@@ -24,6 +26,7 @@ impl Task {
             Self::Test => "test",
             Self::Extract => "extract",
             Self::Compare => "compare",
+            Self::Describe => "describe",
         }
     }
 

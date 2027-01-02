@@ -418,6 +418,10 @@ mod tests {
             },
             Migration {
                 version: 6,
+                sql: MIGRATIONS[5].sql,
+            },
+            Migration {
+                version: 7,
                 sql: "ALTER TABLE category ADD COLUMN colour TEXT;",
             },
         ];
@@ -429,12 +433,12 @@ mod tests {
         assert!(!dir.backups().exists());
 
         let db = Database::open_with(&dir, now(), later).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 6);
+        assert_eq!(db.schema_version().unwrap(), 7);
         drop(db);
-        let name = "before-upgrade-v5-2026-12-30T14-05-09Z.sqlite";
+        let name = "before-upgrade-v6-2026-12-30T14-05-09Z.sqlite";
         assert_eq!(names(&dir.backups()), [name]);
         let copy = Connection::open(dir.backups().join(name)).unwrap();
-        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 5);
+        assert_eq!(crate::storage::migrate::version(&copy).unwrap(), 6);
         drop(copy);
         assert_eq!(works_in(&dir.backups().join(name)), 1);
         let mode = std::fs::metadata(dir.backups())
@@ -582,7 +586,7 @@ mod tests {
         drop(db);
 
         let db = Database::open(&dir, now()).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 6);
         db.check().unwrap();
         assert_eq!(older_entry(&db), as_it_was());
         let entry = db.entries().unwrap().remove(0);
@@ -594,6 +598,40 @@ mod tests {
         let entry = db.entries().unwrap().remove(0);
         assert_eq!(entry.work.details.description, details.description);
         assert_eq!(older_entry(&db), as_it_was());
+        drop(db);
+        std::fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    /// The upgrade that lets a request be for a description carries the
+    /// spending record over as it was.
+    #[test]
+    fn the_spending_record_survives_the_upgrade_that_adds_a_task() {
+        use crate::{Task, Usage};
+
+        const MODEL: &str = "claude-opus-5-6";
+        let used = Usage {
+            input_tokens: 2_000,
+            output_tokens: 300,
+            ..Usage::default()
+        };
+        let dir = temp_data("backup-upgrade-task");
+        let db = Database::open_with(&dir, now(), &MIGRATIONS[..5]).unwrap();
+        // The older schema has no such task.
+        assert!(db.reserve_call(now(), Task::Describe, MODEL, used).is_err());
+        let reserved = db.reserve_call(now(), Task::Extract, MODEL, used).unwrap();
+        db.settle_call(reserved, &[(MODEL, used)]).unwrap();
+        db.reserve_call(now(), Task::Test, MODEL, used).unwrap();
+        let before = db.month_spending(now()).unwrap();
+        drop(db);
+
+        let db = Database::open(&dir, now()).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 6);
+        db.check().unwrap();
+        assert_eq!(db.month_spending(now()).unwrap(), before);
+        assert_eq!(before.requests, 2);
+        let reserved = db.reserve_call(now(), Task::Describe, MODEL, used).unwrap();
+        db.settle_call(reserved, &[(MODEL, used)]).unwrap();
+        assert_eq!(db.month_spending(now()).unwrap().requests, 3);
         drop(db);
         std::fs::remove_dir_all(dir.path()).unwrap();
     }
