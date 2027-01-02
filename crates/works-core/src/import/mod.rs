@@ -61,6 +61,9 @@ pub struct Report {
     pub paragraphs: usize,
     /// Empty paragraphs, which are not kept.
     pub empty: usize,
+    /// Descriptions the app's own export put under citations, which
+    /// are not kept either.
+    pub descriptions: usize,
     pub parsed: usize,
     pub needs_review: usize,
     pub skipped: usize,
@@ -116,6 +119,9 @@ impl Report {
                 self.parsed - self.unchanged
             ),
         ];
+        if let Some(note) = descriptions_left_out(self.descriptions) {
+            lines.insert(1, format!("  {note}"));
+        }
         if self.possible_duplicates > 0 {
             lines.push(format!(
                 "{} works share a title and first name with another and may be duplicates.",
@@ -134,6 +140,18 @@ impl Report {
             }
         }
         lines.join("\n")
+    }
+}
+
+/// What to say of descriptions that were left out of a document as it
+/// was read, or nothing if there were none.
+pub fn descriptions_left_out(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 description under a citation was left out: it is not an entry.".to_owned()),
+        many => Some(format!(
+            "{many} descriptions under citations were left out: they are not entries."
+        )),
     }
 }
 
@@ -242,6 +260,7 @@ pub fn plan(document: &odt::Document, file_name: &str) -> Result<Plan, Error> {
     let mut report = Report {
         paragraphs: document.paragraphs.len(),
         empty: document.empty_paragraphs,
+        descriptions: document.description_paragraphs,
         ..Report::default()
     };
     let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();

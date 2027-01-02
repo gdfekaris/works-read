@@ -669,13 +669,17 @@ fn run(command: Command, data: &Path, limits: Limits, now: Timestamp) -> Result<
             return Ok(said);
         }
         Command::CompareDocuments(first, second) => {
-            let found = works_core::import::compare(&planned(&first)?, &planned(&second)?);
+            let (first, second) = (planned(&first)?, planned(&second)?);
+            let found = works_core::import::compare(&first, &second);
             let mut said = vec![format!(
                 "{} entries are the same in both. {} are only in the first, {} only in the second.",
                 found.same,
                 found.only_in_first.len(),
                 found.only_in_second.len()
             )];
+            said.extend(works_core::import::descriptions_left_out(
+                first.report.descriptions + second.report.descriptions,
+            ));
             for (heading, entries) in [
                 ("Only in the first:", &found.only_in_first),
                 ("Only in the second:", &found.only_in_second),

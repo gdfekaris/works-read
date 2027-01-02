@@ -473,7 +473,25 @@ fn an_annotation_is_a_paragraph_of_its_own_set_in_under_the_citation() {
     // annotation between the two citations.
     let zebra = "---. *Zebra Crossing*. Boston: Harbor, 2019. Print.";
     let bytes = odt::write(&listing).unwrap();
-    assert_eq!(read_back(&bytes), ["2020 (2)", SALT, ANNOTATION, zebra]);
+    // Read back in, the annotation is known for what it is and left
+    // out, so an annotated list imports and compares as a plain one.
+    assert_eq!(read_back(&bytes), ["2020 (2)", SALT, zebra]);
+    let annotated = reader::read(&bytes).unwrap();
+    assert_eq!(annotated.description_paragraphs, 1);
+    let plain = arrange(&described(), &Options::default());
+    let plain = reader::read(&odt::write(&plain).unwrap()).unwrap();
+    assert_eq!(plain.description_paragraphs, 0);
+    let (annotated, plain) = (
+        crate::import::plan(&annotated, "annotated.odt").unwrap(),
+        crate::import::plan(&plain, "plain.odt").unwrap(),
+    );
+    assert_eq!(annotated.report.descriptions, 1);
+    assert!(annotated.report.summary().contains("1 description under"));
+    assert!(!plain.report.summary().contains("description"));
+    assert_eq!(annotated.works, plain.works);
+    let compared = crate::import::compare(&annotated, &plain);
+    assert_eq!(compared.same, 2);
+    assert!(compared.only_in_first.is_empty() && compared.only_in_second.is_empty());
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut content = String::new();
     archive
@@ -481,7 +499,12 @@ fn an_annotation_is_a_paragraph_of_its_own_set_in_under_the_citation() {
         .unwrap()
         .read_to_string(&mut content)
         .unwrap();
-    assert_eq!(content.matches("text:style-name=\"Annotation\"").count(), 1);
+    assert_eq!(
+        content
+            .matches("text:style-name=\"Works_20_Read_20_Description\"")
+            .count(),
+        1
+    );
 
     let paragraphs = word_paragraphs(&docx::write(&listing).unwrap());
     assert_eq!(

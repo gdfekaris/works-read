@@ -981,6 +981,20 @@ fn a_document_can_carry_each_works_description() {
     assert!(!content("plain.odt", &[]).contains("tidal flat"));
     let annotated = content("annotated.odt", &["--descriptions"]);
     assert!(annotated.contains(">A memoir of a year on a tidal flat.</text:p>"));
+
+    // Given back to the app, the description is not taken for an entry.
+    let (plain, annotated) = (out.join("plain.odt"), out.join("annotated.odt"));
+    let (plain, annotated) = (plain.to_str().unwrap(), annotated.to_str().unwrap());
+    let left_out = "1 description under a citation was left out: it is not an entry.";
+    let said = cli(&data, day(0), &["check-document", annotated]).unwrap();
+    assert!(said.contains(left_out), "{said}");
+    assert!(said.contains("Works: 1."), "{said}");
+    let said = cli(&data, day(0), &["compare-documents", plain, annotated]).unwrap();
+    assert!(
+        said.starts_with("1 entries are the same in both. 0 are only"),
+        "{said}"
+    );
+    assert!(said.ends_with(left_out), "{said}");
     for dir in [data, out] {
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -13,6 +13,11 @@
 //! entries. They are set three ways, all followed here: on a span, on
 //! the whole paragraph (with spans switching it back off), and through
 //! a named style inherited from a parent.
+//!
+//! One kind of paragraph is left out: a description the app itself
+//! wrote under a citation when it exported a list. It is told by its
+//! paragraph style, which a word processor keeps (as the style, or as
+//! the parent of the one it makes up) when the document is saved again.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -22,6 +27,7 @@ use roxmltree::{Document as Xml, Node, ParsingOptions};
 use sha2::{Digest, Sha256};
 
 use crate::Error;
+use crate::export::odt::DESCRIPTION_STYLE;
 use crate::model::Verbatim;
 
 /// The largest document file read.
@@ -120,6 +126,9 @@ pub struct Document {
     pub paragraphs: Vec<Paragraph>,
     /// How many paragraphs were empty and so left out.
     pub empty_paragraphs: usize,
+    /// How many paragraphs were descriptions the app's own export put
+    /// under citations, and so left out.
+    pub description_paragraphs: usize,
     /// The SHA-256 of the file, in hexadecimal: the document's name
     /// for itself, whatever it is called on disk.
     pub hash: String,
@@ -164,6 +173,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut document = Document {
         paragraphs: Vec::new(),
         empty_paragraphs: 0,
+        description_paragraphs: 0,
         hash: Sha256::digest(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -271,6 +281,28 @@ impl Styles {
         }
         None
     }
+
+    /// Whether a paragraph style is the one the app's export gives a
+    /// description, or takes after it.
+    fn is_description(&self, name: Option<&str>) -> bool {
+        let Some(mut name) = name.map(str::to_owned) else {
+            return false;
+        };
+        for _ in 0..MAX_STYLE_DEPTH {
+            if name == DESCRIPTION_STYLE {
+                return true;
+            }
+            let parent = self
+                .0
+                .get(&("paragraph".to_owned(), name))
+                .and_then(|entry| entry.parent.clone());
+            match parent {
+                Some(parent) => name = parent,
+                None => return false,
+            }
+        }
+        false
+    }
 }
 
 /// A paragraph being put together.
@@ -315,6 +347,10 @@ fn paragraphs(node: Node<'_, '_>, styles: &Styles, document: &mut Document) -> R
             inline(child, italic, styles, &mut building)?;
             if building.text.trim().is_empty() {
                 document.empty_paragraphs += 1;
+                continue;
+            }
+            if styles.is_description(child.attribute((TEXT, "style-name"))) {
+                document.description_paragraphs += 1;
                 continue;
             }
             if document.paragraphs.len() >= MAX_PARAGRAPHS {
@@ -597,6 +633,40 @@ pub(crate) mod tests {
                 .chars()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         );
+    }
+
+    #[test]
+    fn a_description_the_export_wrote_is_left_out_however_it_was_saved_again() {
+        // As the app writes it; as a word processor saves it again,
+        // under a style of its own making that takes after the app's;
+        // and at a further remove. A text style of the same name, and
+        // a paragraph style that loops, mark nothing.
+        let content = OPEN.replace(
+            "</office:automatic-styles>",
+            r#"<style:style style:name="P7" style:family="paragraph" style:parent-style-name="Works_20_Read_20_Description"/>
+<style:style style:name="P8" style:family="paragraph" style:parent-style-name="P7"/>
+<style:style style:name="P9" style:family="paragraph" style:parent-style-name="P9"/>
+<style:style style:name="Works_20_Read_20_Description" style:family="text"/>
+</office:automatic-styles>"#,
+        ) + r#"<text:p text:style-name="P1">Okafor, Ada. <text:span text:style-name="T2">The Salt Road</text:span>. Print.</text:p>
+<text:p text:style-name="Works_20_Read_20_Description">One.</text:p>
+<text:p text:style-name="P7">Two.</text:p>
+<text:p text:style-name="P8">Three.</text:p>
+<text:p text:style-name="Works_20_Read_20_Description"> </text:p>
+<text:p text:style-name="P9">Kept.</text:p>
+<text:p text:style-name="Unknown">Kept <text:span text:style-name="Works_20_Read_20_Description">too</text:span>.</text:p>"#
+            + CLOSE;
+        let bytes = archive(&[
+            ("mimetype", MIMETYPE.as_bytes()),
+            ("content.xml", content.as_bytes()),
+        ]);
+        let document = read(&bytes).unwrap();
+        assert_eq!(
+            marked(&document),
+            ["Okafor, Ada. *The Salt Road*. Print.", "Kept.", "Kept too."]
+        );
+        assert_eq!(document.description_paragraphs, 3);
+        assert_eq!(document.empty_paragraphs, 1);
     }
 
     #[test]

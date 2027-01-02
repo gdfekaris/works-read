@@ -24,11 +24,19 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </manifest:manifest>
 "#;
 
+/// The paragraph style of a description under its citation, as the
+/// file names it: a space in a style's name is written `_20_`.
+pub const DESCRIPTION_STYLE: &str = "Works_20_Read_20_Description";
+
 const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2""#;
 
 /// The styles every exported list uses: a serif body, a heading, a
 /// citation with its second and later lines set in by half an inch,
 /// an annotation set in as far, and italics.
+///
+/// The description's style carries the app's own name, because the
+/// reader of documents knows a description by it and leaves it out: a
+/// plainer name could be a style of the owner's in some other document.
 fn styles() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -46,7 +54,7 @@ fn styles() -> String {
  <style:style style:name="Citation" style:family="paragraph" style:parent-style-name="Standard">
   <style:paragraph-properties fo:margin-left="0.5in" fo:text-indent="-0.5in"/>
  </style:style>
- <style:style style:name="Annotation" style:family="paragraph" style:parent-style-name="Standard">
+ <style:style style:name="{DESCRIPTION_STYLE}" style:display-name="Works Read Description" style:family="paragraph" style:parent-style-name="Standard">
   <style:paragraph-properties fo:margin-left="0.5in"/>
  </style:style>
  <style:style style:name="Italic" style:family="text">
@@ -88,7 +96,9 @@ fn content(listing: &Listing) -> String {
             // Under its citation and in line with the citation's
             // later lines.
             if let Some(annotation) = &one.annotation {
-                out.push_str("<text:p text:style-name=\"Annotation\">");
+                out.push_str("<text:p text:style-name=\"");
+                out.push_str(DESCRIPTION_STYLE);
+                out.push_str("\">");
                 out.push_str(&xml_text(annotation));
                 out.push_str("</text:p>\n");
             }
