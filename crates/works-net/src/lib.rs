@@ -6,6 +6,7 @@
 
 mod base64;
 pub mod catalog;
+pub mod describe;
 pub mod extract;
 #[cfg(test)]
 mod fake;

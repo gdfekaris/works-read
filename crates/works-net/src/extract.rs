@@ -46,7 +46,7 @@ pub fn most_for_test() -> Usage {
 }
 
 /// Sorts a failure of the connection by what it means for the bill.
-fn failed(error: NetError) -> ExtractError {
+pub(crate) fn failed(error: NetError) -> ExtractError {
     let why = error.to_string();
     match error {
         // Never sent, or answered with an error, which is not charged.
@@ -65,7 +65,7 @@ fn failed(error: NetError) -> ExtractError {
 
 /// The answer's text if the model finished it, or why it cannot be
 /// used.
-fn finished(message: Message) -> Result<(String, Vec<(String, Usage)>), ExtractError> {
+pub(crate) fn finished(message: Message) -> Result<(String, Vec<(String, Usage)>), ExtractError> {
     let why = match message.stop {
         Stop::EndTurn => return Ok((message.text, message.attempts)),
         Stop::MaxTokens => Unusable::CutOff,
