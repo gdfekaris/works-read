@@ -188,7 +188,6 @@ mod tests {
             "edition": null, "volume": null, "series": null, "isbn": "9780306406157",
             "people": [{"role": "author", "family_name": "Okafor",
                         "given_names": "Ada", "suffix": null}],
-            "description": null, "form": "unknown", "subjects": [],
         })
     }
 

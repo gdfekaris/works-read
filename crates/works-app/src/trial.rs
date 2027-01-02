@@ -337,8 +337,7 @@ mod tests {
         "year_first_published": null, "edition": null, "volume": null, "series": null,
         "isbn": "978-0-306-40615-8",
         "people": [{"role": "author", "family_name": "Okafor", "given_names": "Ada",
-                    "suffix": null}],
-        "description": null, "form": "unknown", "subjects": []}"#;
+                    "suffix": null}]}"#;
 
     fn extraction() -> Extraction {
         Extraction {

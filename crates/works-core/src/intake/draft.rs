@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::Extracted;
+use crate::describe::Suggestion;
 use crate::library::form::{Field, PersonEntry, WorkForm};
 use crate::{Line, Role};
 
@@ -117,6 +118,55 @@ pub struct Draft {
     pub notes: Vec<String>,
 }
 
+impl Draft {
+    /// Adds what the model suggests for the work to the draft, marked
+    /// as the model's own. A field the draft already fills is left.
+    pub fn suggest(&mut self, suggestion: &Suggestion) {
+        let mut filled = false;
+        if let Some(description) = &suggestion.description
+            && self.form.get(Field::Description).is_empty()
+        {
+            self.form.set(Field::Description, description.as_str());
+            self.sources.insert(Field::Description, Source::Model);
+            filled = true;
+        }
+        if !suggestion.categories.is_empty() && self.form.get(Field::Categories).is_empty() {
+            self.form
+                .set(Field::Categories, &suggestion.categories_text());
+            self.sources.insert(Field::Categories, Source::Model);
+            filled = true;
+        }
+        if filled {
+            self.notes.push(
+                "The description and categories were written by the model from what it knows \
+                 of the book, not read from the photos. Check them."
+                    .to_owned(),
+            );
+        }
+        if suggestion.description_too_long {
+            self.notes.push(
+                "The model's description was longer than a description may be, so it was left \
+                 out."
+                    .to_owned(),
+            );
+        } else if suggestion.is_empty() {
+            self.notes.push(
+                "The model did not recognise the book well enough to describe it, so the \
+                 description and categories are left to you."
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// Notes that no suggestion came, with the reason in words.
+    pub fn not_suggested(&mut self, why: &str) {
+        self.notes.push(format!(
+            "No description or categories were drafted. {why} \u{201c}Suggest Description \
+             and Categories\u{201d} below asks again."
+        ));
+    }
+}
+
 /// Letters and digits only, lowered, for telling a real difference from
 /// one of punctuation, spacing, or capitals.
 fn essence(text: &str) -> String {
@@ -165,25 +215,6 @@ pub fn draft(extracted: &Extracted, looked: &Looked) -> Draft {
     let mut notes = Vec::new();
     if extracted.is_empty() {
         notes.push("Nothing could be read from the photos.".to_owned());
-    }
-    if extracted.description.is_some() {
-        sources.insert(Field::Description, Source::Model);
-    }
-    if !extracted.categories.is_empty() {
-        sources.insert(Field::Categories, Source::Model);
-    }
-    if extracted.description.is_some() || !extracted.categories.is_empty() {
-        notes.push(
-            "The description and categories were written by the model from what it knows of \
-             the book, not read from the photos. Check them."
-                .to_owned(),
-        );
-    }
-    if extracted.description_too_long {
-        notes.push(
-            "The model's description was longer than a description may be, so it was left out."
-                .to_owned(),
-        );
     }
     if extracted.isbn_misread {
         notes.push(
@@ -269,8 +300,7 @@ mod tests {
         "city": null, "year_published": "2019", "year_first_published": null,
         "edition": null, "volume": null, "series": null, "isbn": "9780306406157",
         "people": [{"role": "author", "family_name": "Okafor", "given_names": "Ada",
-                    "suffix": null}],
-        "description": null, "form": "unknown", "subjects": []}"#;
+                    "suffix": null}]}"#;
 
     fn line(text: &str) -> Option<Line> {
         Some(Line::new(text).unwrap())
@@ -454,16 +484,17 @@ mod tests {
     }
 
     #[test]
-    fn what_the_model_wrote_about_the_work_is_marked_as_its_own() {
-        let mut read = read();
-        // Nothing of the kind in the answer: no mark and no note.
-        let plain = draft(&read, &Looked::NoIsbn);
-        assert!(!plain.sources.contains_key(&Field::Description));
-        assert!(!plain.notes.iter().any(|note| note.contains("the model")));
+    fn what_the_model_suggests_is_added_and_marked_as_its_own() {
+        use crate::describe::Suggestion;
 
-        read.description = Some(crate::Prose::new("A year on a harbor.").unwrap());
-        read.categories = vec!["Nonfiction", "Memoir"];
-        let drafted = draft(&read, &Looked::Found(record()));
+        let mut drafted = draft(&read(), &Looked::Found(record()));
+        assert!(!drafted.sources.contains_key(&Field::Description));
+        let suggestion = Suggestion {
+            description: Some(crate::Prose::new("A year on a harbor.").unwrap()),
+            description_too_long: false,
+            categories: vec!["Nonfiction".to_owned(), "Memoir".to_owned()],
+        };
+        drafted.suggest(&suggestion);
         assert_eq!(drafted.sources[&Field::Description], Source::Model);
         assert_eq!(drafted.sources[&Field::Categories], Source::Model);
         assert_eq!(drafted.sources[&Field::Title], Source::Photo);
@@ -473,10 +504,32 @@ mod tests {
             (drafted.notes.iter())
                 .any(|note| note.contains("written by the model") && note.contains("Check them"))
         );
+    }
 
-        read.description = None;
-        read.description_too_long = true;
-        let drafted = draft(&read, &Looked::NoIsbn);
-        assert!(drafted.notes.iter().any(|note| note.contains("left out")));
+    #[test]
+    fn a_suggestion_that_did_not_come_is_said_and_nothing_filled() {
+        let mut unknown = draft(&read(), &Looked::NoIsbn);
+        unknown.suggest(&crate::describe::Suggestion::default());
+        assert_eq!(unknown.form.get(Field::Description), "");
+        assert!(!unknown.sources.contains_key(&Field::Categories));
+        assert!((unknown.notes.iter()).any(|note| note.contains("did not recognise")));
+
+        let mut long = draft(&read(), &Looked::NoIsbn);
+        long.suggest(&crate::describe::Suggestion {
+            description_too_long: true,
+            categories: vec!["Memoir".to_owned()],
+            ..Default::default()
+        });
+        assert_eq!(long.form.get(Field::Categories), "Memoir");
+        assert!(long.notes.iter().any(|note| note.contains("left out")));
+
+        let mut failed = draft(&read(), &Looked::NoIsbn);
+        let before = failed.form.clone();
+        failed.not_suggested("The model was not asked: the ceiling was reached.");
+        assert_eq!(failed.form, before);
+        assert!(
+            (failed.notes.iter())
+                .any(|note| note.contains("the ceiling") && note.contains("Suggest"))
+        );
     }
 }

@@ -16,53 +16,12 @@ use serde_json::{Value, json};
 use crate::library::form::{Field, PersonEntry, WorkForm};
 use crate::spend::{Micros, Usage};
 use crate::storage::Reserved;
-use crate::{Database, Error, Isbn13, Line, Prose, Role, WorkType};
+use crate::{Database, Error, Isbn13, Line, Role, WorkType};
 
 /// The most photos of one book.
 pub const MAX_PHOTOS: usize = 8;
 /// The most people an answer may name.
 pub const MAX_PEOPLE: usize = 20;
-/// The longest description an answer may give, in characters. A
-/// description says what a work is in a sentence or two.
-pub const MAX_DESCRIPTION_CHARS: usize = 500;
-/// The most subjects a work is filed under.
-pub const MAX_SUBJECTS: usize = 3;
-
-/// The form a book has, as a category: the one the model picks.
-pub const FORMS: [&str; 5] = ["Fiction", "Nonfiction", "Poetry", "Comics", "Drama"];
-/// What the model answers for a work it does not know.
-const NO_FORM: &str = "unknown";
-/// The subjects the model may file a book under. The words are fixed
-/// here, so that nothing from the reading list goes into a request and
-/// the model cannot make up a category; the owner can still type any
-/// category on the form.
-pub const SUBJECTS: [&str; 25] = [
-    "Art",
-    "Children's",
-    "Classics",
-    "Crime and Espionage",
-    "Economics and Finance",
-    "Essays",
-    "Fantasy",
-    "History",
-    "Horror",
-    "Interviews",
-    "Literary Criticism",
-    "Memoir",
-    "Music",
-    "Philosophy",
-    "Politics",
-    "Psychology",
-    "Religion and Myth",
-    "Science",
-    "Science Fiction",
-    "Self-Help",
-    "Short Stories",
-    "Superheroes",
-    "Technology",
-    "UFOs and the Unexplained",
-    "Writing",
-];
 
 /// The app's standing instructions to the model. Fixed text: nothing
 /// from the reading list or about the owner is ever added to it.
@@ -101,20 +60,7 @@ citation gives it: \"2nd ed.\", \"Rev. ed.\". A first edition is null.
 - volume: the volume number, only for a numbered volume of a larger work.
 - series: the name of a series the book is published in, if printed.
 - isbn: the ISBN of this book as printed, digits and hyphens only. Where \
-several are listed, the one for the format photographed.
-
-Three more fields are the only exception to reporting what is printed. They \
-are about the work itself, not this copy, and may draw on what you know of \
-the work or on what its jacket says. They change nothing about the fields \
-above, which stay strictly what is printed. If you do not recognise the work \
-and the photographs do not say what it is about, description is null, form is \
-\"unknown\", and subjects is empty: leaving them out is better than guessing.
-- description: what the work is and what it is about, in one or two plain \
-sentences of at most 400 characters. No praise, no sales language, and nothing \
-that gives away an ending.
-- form: the one word offered that fits the work.
-- subjects: at most three of the subjects offered, only those that plainly \
-fit. None is a fine answer.";
+several are listed, the one for the format photographed.";
 
 /// The words sent with the photos.
 pub const REQUEST: &str = "These photographs are all of the same book. Report what is printed.";
@@ -180,17 +126,6 @@ pub fn schema() -> Value {
         }),
     );
     required.push("people");
-    properties.insert("description".to_owned(), text.clone());
-    required.push("description");
-    let mut forms = FORMS.to_vec();
-    forms.push(NO_FORM);
-    properties.insert("form".to_owned(), json!({"type": "string", "enum": forms}));
-    required.push("form");
-    properties.insert(
-        "subjects".to_owned(),
-        json!({"type": "array", "items": {"type": "string", "enum": SUBJECTS}}),
-    );
-    required.push("subjects");
     json!({
         "type": "object",
         "properties": properties,
@@ -293,16 +228,6 @@ pub struct Extracted {
     pub isbn: Option<Isbn13>,
     /// An ISBN was read but its check digit fails, so it was not kept.
     pub isbn_misread: bool,
-    /// What the work is and is about. Unlike everything above, this
-    /// and the categories are the model's own words about the work,
-    /// not a reading of the photos.
-    pub description: Option<Prose>,
-    /// A description came but was longer than one may be, so it was
-    /// not kept.
-    pub description_too_long: bool,
-    /// The form the model chose, then its subjects: words from
-    /// [`FORMS`] and [`SUBJECTS`] only.
-    pub categories: Vec<&'static str>,
 }
 
 fn optional_line(value: &Value, what: &'static str) -> Result<Option<Line>, Unusable> {
@@ -323,7 +248,7 @@ impl Extracted {
         let Some(fields) = answer.as_object() else {
             return Err(Unusable::Malformed("it is not a record"));
         };
-        if fields.len() != TEXTS.len() + 5 {
+        if fields.len() != TEXTS.len() + 2 {
             return Err(Unusable::Malformed("it has the wrong fields"));
         }
         let field = |name: &str| {
@@ -376,53 +301,15 @@ impl Extracted {
                 suffix: optional_line(part("suffix")?, "a name is not a line of text")?,
             });
         }
-        let (description, description_too_long) = match field("description")? {
-            Value::Null => (None, false),
-            // Over-long, it is left out and the owner told: the rest
-            // of the answer is paid for and sound.
-            Value::String(text) if text.chars().count() > MAX_DESCRIPTION_CHARS => (None, true),
-            Value::String(text) => (
-                Prose::optional(text)
-                    .map_err(|_| Unusable::Malformed("the description is not plain text"))?,
-                false,
-            ),
-            _ => return Err(Unusable::Malformed("the description is not text")),
-        };
-        let mut categories = Vec::new();
-        let form = field("form")?
-            .as_str()
-            .ok_or(Unusable::Malformed("the form is not a word"))?;
-        if form != NO_FORM {
-            let known = FORMS.iter().find(|known| **known == form);
-            categories.push(*known.ok_or(Unusable::Malformed("the form is not one offered"))?);
-        }
-        let Some(subjects) = field("subjects")?.as_array() else {
-            return Err(Unusable::Malformed("the subjects are not a list"));
-        };
-        for subject in subjects {
-            let known = (subject.as_str())
-                .and_then(|word| SUBJECTS.iter().find(|known| **known == word))
-                .ok_or(Unusable::Malformed("a subject is not one offered"))?;
-            // More than were asked for, or one twice, is trimmed, not
-            // a reason to throw the answer away.
-            if !categories.contains(known)
-                && categories.len() < MAX_SUBJECTS + usize::from(form != NO_FORM)
-            {
-                categories.push(*known);
-            }
-        }
         Ok(Self {
             texts,
             people,
             isbn,
             isbn_misread,
-            description,
-            description_too_long,
-            categories,
         })
     }
 
-    /// Whether nothing at all was read from the photos.
+    /// Whether nothing at all was read.
     pub fn is_empty(&self) -> bool {
         self.texts.is_empty() && self.people.is_empty() && self.isbn.is_none()
     }
@@ -436,12 +323,6 @@ impl Extracted {
         }
         if let Some(isbn) = &self.isbn {
             form.set(Field::Isbn, isbn.as_str());
-        }
-        if let Some(description) = &self.description {
-            form.set(Field::Description, description.as_str());
-        }
-        if !self.categories.is_empty() {
-            form.set(Field::Categories, &self.categories.join(", "));
         }
         if !self.people.is_empty() {
             // By role in the order of ROLES, and within a role as read.

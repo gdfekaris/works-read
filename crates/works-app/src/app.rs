@@ -1814,9 +1814,7 @@ impl SimpleComponent for App {
                     "people": [{"role": "author", "family_name": "Okafor",
                                 "given_names": "Ada", "suffix": null},
                                {"role": "afterword", "family_name": "Reyes",
-                                "given_names": "Ben", "suffix": null}],
-                    "description": "A memoir of a year spent working on a harbor.",
-                    "form": "Nonfiction", "subjects": ["Memoir", "History"]}"#;
+                                "given_names": "Ben", "suffix": null}]}"#;
                 let line = |text: &str| Line::new(text).ok();
                 let catalog = CatalogRecord {
                     title: line("Low tide"),
@@ -1832,7 +1830,15 @@ impl SimpleComponent for App {
                 ) else {
                     return self.say("The preview's draft could not be made.");
                 };
-                let draft = draft(&extracted, &Looked::Found(catalog));
+                let mut draft = draft(&extracted, &Looked::Found(catalog));
+                draft.suggest(&works_core::describe::Suggestion {
+                    description: works_core::Prose::new(
+                        "A memoir of a year spent working on a harbor.",
+                    )
+                    .ok(),
+                    description_too_long: false,
+                    categories: vec!["Nonfiction".to_owned(), "Memoir".to_owned()],
+                });
                 self.open_draft(&photos, &draft, &sender);
             }
             Msg::TrialStop => {
