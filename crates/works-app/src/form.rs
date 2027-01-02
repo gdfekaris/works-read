@@ -2,10 +2,11 @@
 //! and collects what is typed; which fields a kind of work has, and
 //! whether what was typed is valid, is `works-core`'s to say.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
+use works_core::describe::Suggestion;
 use works_core::intake::Photo;
 use works_core::intake::draft::{Draft, Source};
 use works_core::library::form::{Field, PersonEntry, ReadingForm, WorkForm, fields, usual_roles};
@@ -198,6 +199,7 @@ pub struct FormView {
     format: adw::ComboRow,
     text: Vec<(Field, adw::EntryRow)>,
     description: gtk::TextView,
+    suggest: Suggest,
     work_notes: gtk::TextView,
     people: Rc<RefCell<Vec<PersonRow>>>,
     finished: adw::EntryRow,
@@ -212,6 +214,105 @@ pub struct FormView {
     about: adw::PreferencesGroup,
     #[cfg(feature = "preview")]
     scrolled: gtk::ScrolledWindow,
+}
+
+/// The button that asks the model what the work is, and the place its
+/// suggestion is shown for the owner to take or leave.
+struct Suggest {
+    root: gtk::Box,
+    button: gtk::Button,
+    /// What is happening, or why no suggestion came.
+    status: gtk::Label,
+    card: gtk::Box,
+    description: gtk::Label,
+    categories: gtk::Label,
+    use_description: gtk::Button,
+    use_categories: gtk::Button,
+    /// The suggestion on show.
+    held: Rc<RefCell<Suggestion>>,
+    /// Whether an answer is awaited for this form.
+    asking: Rc<Cell<bool>>,
+}
+
+/// A label for the model's words: plain text, wrapped, selectable.
+fn suggested_text() -> gtk::Label {
+    gtk::Label::builder()
+        .use_markup(false)
+        .wrap(true)
+        .xalign(0.0)
+        .selectable(true)
+        .build()
+}
+
+impl Suggest {
+    fn new() -> Self {
+        let button = gtk::Button::builder()
+            .label("Suggest Description and Categories")
+            .halign(gtk::Align::Start)
+            .tooltip_text(
+                "Asks the model what this work is. Its title, people, year, and publisher \
+                 are sent, with the names of your categories; never your notes. You choose \
+                 what to use, and nothing is saved until you save.",
+            )
+            .build();
+        let status = gtk::Label::builder()
+            .use_markup(false)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["dim-label"])
+            .visible(false)
+            .build();
+        let description = suggested_text();
+        let categories = suggested_text();
+        let use_description = gtk::Button::with_label("Use Description");
+        let use_categories = gtk::Button::with_label("Use Categories");
+        let dismiss = gtk::Button::with_label("Dismiss");
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        buttons.append(&use_description);
+        buttons.append(&use_categories);
+        buttons.append(&dismiss);
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(10)
+            .css_classes(["card", "suggestion"])
+            .visible(false)
+            .build();
+        card.append(
+            &gtk::Label::builder()
+                .label("Suggested by the model")
+                .xalign(0.0)
+                .css_classes(["dim-label", "caption"])
+                .build(),
+        );
+        card.append(&description);
+        card.append(&categories);
+        card.append(&buttons);
+        {
+            let card = card.clone();
+            dismiss.connect_clicked(move |_| card.set_visible(false));
+        }
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        root.append(&button);
+        root.append(&status);
+        root.append(&card);
+        Self {
+            root,
+            button,
+            status,
+            card,
+            description,
+            categories,
+            use_description,
+            use_categories,
+            held: Rc::default(),
+            asking: Rc::default(),
+        }
+    }
+
+    fn say(&self, text: &str) {
+        self.status.set_label(text);
+        self.status.set_visible(true);
+    }
 }
 
 /// What the top of the form says and offers.
@@ -396,11 +497,28 @@ impl FormView {
             .collect();
         if let Purpose::FromPhotos { draft, .. } = purpose {
             for (field, row) in &text {
-                if let Some(source) = draft.sources.get(field) {
+                // The categories have a note of their own, below.
+                if let Some(source) = draft.sources.get(field)
+                    && *field != Field::Categories
+                {
                     mark(row, *source);
                 }
             }
         }
+        // Where the categories came from when the model chose them,
+        // until the owner changes them and they are the owner's.
+        let categories_note = gtk::Label::builder()
+            .label(Source::Model.label())
+            .css_classes(["dim-label", "caption"])
+            .visible(false)
+            .build();
+        if let Some((_, row)) = text.iter().find(|(field, _)| *field == Field::Categories) {
+            row.add_suffix(&categories_note);
+            let note = categories_note.clone();
+            row.connect_changed(move |_| note.set_visible(false));
+        }
+        let drafted = |field| matches!(purpose, Purpose::FromPhotos { draft, .. } if draft.sources.contains_key(&field));
+        categories_note.set_visible(drafted(Field::Categories));
         column.append(&about);
 
         // The people, in the order printed on the work.
@@ -463,21 +581,51 @@ impl FormView {
 
         let (description_box, description) = notes_box("Description", work.get(Field::Description));
         description.set_tooltip_text(Some(Field::Description.help(work.kind)));
-        if let Purpose::FromPhotos { draft, .. } = purpose
-            && let Some(source) = draft.sources.get(&Field::Description)
+        // Where the words came from when the model wrote them, until
+        // the owner changes them and they are the owner's.
+        let description_note = gtk::Label::builder()
+            .label(Source::Model.label())
+            .xalign(0.0)
+            .css_classes(["dim-label", "caption"])
+            .visible(drafted(Field::Description))
+            .build();
+        description_box.append(&description_note);
         {
-            // Where the words came from, until the owner changes them
-            // and they are the owner's.
-            let note = gtk::Label::builder()
-                .label(source.label())
-                .xalign(0.0)
-                .css_classes(["dim-label", "caption"])
-                .build();
-            description_box.append(&note);
+            let note = description_note.clone();
             description
                 .buffer()
                 .connect_changed(move |_| note.set_visible(false));
         }
+        let suggest = Suggest::new();
+        {
+            // Using a part of the suggestion puts it in its field, in
+            // place of what was there, marked as the model's.
+            let (held, view, note) = (
+                suggest.held.clone(),
+                description.clone(),
+                description_note.clone(),
+            );
+            suggest.use_description.connect_clicked(move |button| {
+                if let Some(text) = &held.borrow().description {
+                    view.buffer().set_text(text.as_str());
+                    note.set_visible(true);
+                    button.set_sensitive(false);
+                }
+            });
+            let (held, note) = (suggest.held.clone(), categories_note.clone());
+            let row = text
+                .iter()
+                .find(|(field, _)| *field == Field::Categories)
+                .map(|(_, row)| row.clone());
+            suggest.use_categories.connect_clicked(move |button| {
+                if let Some(row) = &row {
+                    row.set_text(&held.borrow().categories_text());
+                    note.set_visible(true);
+                    button.set_sensitive(false);
+                }
+            });
+        }
+        description_box.append(&suggest.root);
         column.append(&description_box);
         let (work_notes_box, work_notes) = notes_box("Notes on the work", work.get(Field::Notes));
         column.append(&work_notes_box);
@@ -528,6 +676,7 @@ impl FormView {
             format,
             text,
             description,
+            suggest,
             work_notes,
             people,
             finished,
@@ -604,6 +753,80 @@ impl FormView {
             notes: text_of(&self.reading_notes),
         };
         (work, reading)
+    }
+
+    /// What to do when the owner asks for a suggestion.
+    pub fn on_suggest(&self, asked: impl Fn() + 'static) {
+        self.suggest.button.connect_clicked(move |_| asked());
+    }
+
+    /// Whether an answer is awaited for this form.
+    pub fn is_asking(&self) -> bool {
+        self.suggest.asking.get()
+    }
+
+    /// Shows that the model has been asked and the answer is awaited.
+    pub fn asking(&self) {
+        self.suggest.asking.set(true);
+        self.suggest.button.set_sensitive(false);
+        self.suggest.card.set_visible(false);
+        self.suggest.say("Asking the model\u{2026}");
+    }
+
+    /// Shows what the model suggests, for the owner to take or leave.
+    /// Nothing on the form is changed by this.
+    pub fn suggested(&self, suggestion: &Suggestion) {
+        let suggest = &self.suggest;
+        suggest.asking.set(false);
+        suggest.button.set_sensitive(true);
+        suggest.status.set_visible(false);
+        if suggestion.description_too_long {
+            suggest.say(
+                "The model's description was longer than a description may be, so it is not shown.",
+            );
+        }
+        if suggestion.is_empty() {
+            if !suggestion.description_too_long {
+                suggest.say(
+                    "The model did not recognise this work well enough to describe it. \
+                     Filling in more of the form, such as the author or the year, may help.",
+                );
+            }
+            return suggest.card.set_visible(false);
+        }
+        match &suggestion.description {
+            Some(text) => suggest.description.set_label(text.as_str()),
+            None => suggest.description.set_label("No description."),
+        }
+        if suggestion.categories.is_empty() {
+            suggest.categories.set_label("No categories.");
+        } else {
+            suggest
+                .categories
+                .set_label(&format!("Categories: {}", suggestion.categories_text()));
+        }
+        suggest
+            .use_description
+            .set_sensitive(suggestion.description.is_some());
+        suggest
+            .use_categories
+            .set_sensitive(!suggestion.categories.is_empty());
+        suggest.held.replace(suggestion.clone());
+        suggest.card.set_visible(true);
+    }
+
+    /// Says why no suggestion came.
+    pub fn not_suggested(&self, why: &str) {
+        self.suggest.asking.set(false);
+        self.suggest.button.set_sensitive(true);
+        self.suggest.say(why);
+    }
+
+    /// Development only: presses both of the suggestion's buttons.
+    #[cfg(feature = "preview")]
+    pub fn use_suggestion(&self) {
+        self.suggest.use_description.emit_clicked();
+        self.suggest.use_categories.emit_clicked();
     }
 
     /// Development only: shows the end of the form.

@@ -11,7 +11,7 @@
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
 //!   `chosen`, `all`, `sort`, `save`, `keep`, `key`, `usekey`,
 //!   `appearance:WORD` (system, light, or dark, as the menu sets it),
-//!   `draft:FILE;FILE`, `size:WxH`.
+//!   `draft:FILE;FILE`, `suggested`, `used`, `size:WxH`.
 //!   `dark` asks for the dark look.
 //! - `WORKS_READ_PREVIEW_CSS`: a stylesheet to lay over the app's own,
 //!   for trying a look. It must be inside the data folder too.
@@ -97,6 +97,10 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "save" => Some(Msg::FormSave),
             "keep" => Some(Msg::FormKeepAsWritten),
             "end" => Some(Msg::PreviewFormEnd),
+            // A made-up suggestion on the open form, as the model's
+            // answer would show; `used` also takes both parts of it.
+            "suggested" => Some(Msg::PreviewSuggested(false)),
+            "used" => Some(Msg::PreviewSuggested(true)),
             "publishers" => Some(Msg::ShowPage(crate::app::Page::Publishers)),
             "people" => Some(Msg::ShowPage(crate::app::Page::People)),
             "categories" => Some(Msg::ShowPage(crate::app::Page::Categories)),

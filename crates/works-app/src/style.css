@@ -111,3 +111,8 @@ toast .heading {
   background-color: alpha(@warning_bg_color, 0.25);
   border-bottom: 1px solid alpha(@warning_bg_color, 0.6);
 }
+
+/* What the model suggests for a work, before the owner takes any of it. */
+.suggestion {
+  padding: 12px 14px;
+}

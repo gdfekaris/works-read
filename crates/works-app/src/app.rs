@@ -178,6 +178,14 @@ pub enum Msg {
         works_core::Isbn13,
         Result<Option<works_core::intake::draft::CatalogRecord>, String>,
     ),
+    /// Ask the model what the work on the open form is.
+    FormSuggest,
+    /// The model has answered that, for a draft or for the open form,
+    /// or could not.
+    Described(
+        works_core::Reserved,
+        Result<works_core::describe::Described, works_core::intake::ExtractError>,
+    ),
     /// Ask for the photos of one book to try the models on.
     TrialChoose,
     TrialChosen(Vec<PathBuf>),
@@ -200,6 +208,9 @@ pub enum Msg {
     PreviewFormEnd,
     #[cfg(feature = "preview")]
     PreviewDraft(Vec<PathBuf>),
+    /// A made-up suggestion on the open form; `true` also uses it.
+    #[cfg(feature = "preview")]
+    PreviewSuggested(bool),
 }
 
 /// A page that takes the entry's pane while the owner keeps something
@@ -283,6 +294,18 @@ pub struct App {
     /// A book whose photos have been read and whose edition is being
     /// looked up: the photos and what was read from them.
     intake: Option<(Vec<Photo>, works_core::intake::Extracted)>,
+    /// Who is waiting for the model to say what a work is. One such
+    /// request is made at a time.
+    describing: Option<Describing>,
+}
+
+/// Who a suggested description and categories are for.
+enum Describing {
+    /// A draft from photos, which opens once the answer is in: the
+    /// photos and the draft so far.
+    Draft(Vec<Photo>, works_core::intake::draft::Draft),
+    /// The form on screen.
+    Form,
 }
 
 /// The form on screen and what it is for.
@@ -627,6 +650,8 @@ impl App {
         let view = FormView::new(&purpose, &draft.form, &reading, move || {
             answer.input(Msg::FormAddReading);
         });
+        let suggest = sender.clone();
+        view.on_suggest(move || suggest.input(Msg::FormSuggest));
         self.page = None;
         self.done_button.set_visible(false);
         self.keep_button.set_visible(false);
@@ -639,6 +664,72 @@ impl App {
             looks_like: None,
         });
         self.split.set_show_content(true);
+    }
+
+    /// Asks the model what the work on `form` is, off the window's
+    /// thread; the answer comes back as [`Msg::Described`]. An error
+    /// is a sentence saying why nothing was sent.
+    fn ask_describe(
+        &mut self,
+        form: &WorkForm,
+        sender: &ComponentSender<Self>,
+    ) -> Result<(), String> {
+        use works_core::describe::{Asked, offered};
+        if self.describing.is_some() {
+            return Err(
+                "The model is already being asked about a work. Try again when it has answered."
+                    .to_owned(),
+            );
+        }
+        let Some(db) = &self.db else {
+            return Err("The reading list is not open.".to_owned());
+        };
+        let categories = db.categories().map_err(|problem| explain(&problem))?;
+        let asked = Asked::new(form, offered(&categories)).map_err(|why| why.to_string())?;
+        let Some(key) = self.session.key(Instant::now()).cloned() else {
+            return Err(
+                "This needs the API key, which is not unlocked. Save the entry, enter or \
+                 unlock the key from the main menu, then edit the entry and ask again."
+                    .to_owned(),
+            );
+        };
+        let model = db.model().map_err(|problem| explain(&problem))?;
+        let most = works_net::describe::most(&asked);
+        let reserved = db
+            .reserve_call(now(), works_core::Task::Describe, model, most)
+            .map_err(|problem| explain(&problem))?;
+        let cancel = self.cancel.clone();
+        let sender = sender.clone();
+        glib::spawn_future_local(async move {
+            let done =
+                gtk::gio::spawn_blocking(move || trial::describe(&key, model, &asked, &cancel))
+                    .await;
+            let outcome = done.unwrap_or_else(|_| {
+                Err(works_core::intake::ExtractError::Lost(
+                    "the work stopped unexpectedly".to_owned(),
+                ))
+            });
+            sender.input(Msg::Described(reserved, outcome));
+        });
+        Ok(())
+    }
+
+    /// Asks the model for a description and categories for a draft
+    /// made from photos, and opens the draft when the answer is in, or
+    /// at once, saying why, if the model cannot be asked.
+    fn finish_draft(
+        &mut self,
+        photos: Vec<Photo>,
+        mut draft: works_core::intake::draft::Draft,
+        sender: &ComponentSender<Self>,
+    ) {
+        match self.ask_describe(&draft.form, sender) {
+            Ok(()) => self.describing = Some(Describing::Draft(photos, draft)),
+            Err(why) => {
+                draft.not_suggested(&why);
+                self.open_draft(&photos, &draft, sender);
+            }
+        }
     }
 
     /// The key, if the app holds one, for a request about to be made.
@@ -731,6 +822,8 @@ impl App {
         let view = FormView::new(&purpose, &work, &reading, move || {
             answer.input(Msg::FormAddReading);
         });
+        let suggest = sender.clone();
+        view.on_suggest(move || suggest.input(Msg::FormSuggest));
         self.page = None;
         self.done_button.set_visible(false);
         self.keep_button
@@ -1333,6 +1426,7 @@ impl SimpleComponent for App {
             cancel: Arc::new(AtomicBool::new(false)),
             trial_report: String::new(),
             intake: None,
+            describing: None,
         };
         // The key is forgotten after a quarter of an hour without use;
         // looking twice a minute is often enough.
@@ -1678,7 +1772,7 @@ impl SimpleComponent for App {
                 };
                 if let Some(looked) = cached {
                     let draft = works_core::intake::draft::draft(&extracted, &looked);
-                    return self.open_draft(&photos, &draft, &sender);
+                    return self.finish_draft(photos, draft, &sender);
                 }
                 let Some(isbn) = extracted.isbn.clone() else {
                     return;
@@ -1711,7 +1805,59 @@ impl SimpleComponent for App {
                     Err(why) => Looked::Failed(why),
                 };
                 let draft = works_core::intake::draft::draft(&extracted, &looked);
-                self.open_draft(&photos, &draft, &sender);
+                self.finish_draft(photos, draft, &sender);
+            }
+            Msg::FormSuggest => {
+                let Some(open) = &self.form else { return };
+                if open.view.is_asking() {
+                    return;
+                }
+                let (work, _) = open.view.read();
+                // A request of its own, which a stop pressed earlier
+                // does not reach.
+                self.cancel = Arc::new(AtomicBool::new(false));
+                let asked = self.ask_describe(&work, &sender);
+                if asked.is_ok() {
+                    self.describing = Some(Describing::Form);
+                }
+                let Some(open) = &self.form else { return };
+                match asked {
+                    Ok(()) => open.view.asking(),
+                    Err(why) => open.view.not_suggested(&why),
+                }
+            }
+            Msg::Described(reserved, outcome) => {
+                let Some(db) = &self.db else { return };
+                let cost = works_core::intake::account(db, reserved, &outcome, |described| {
+                    described.attempts.as_slice()
+                });
+                if let Err(problem) = &cost {
+                    self.problem(problem);
+                }
+                let outcome = outcome
+                    .map(|described| described.suggestion)
+                    .map_err(|why| works_core::describe::failure(&why));
+                match self.describing.take() {
+                    Some(Describing::Draft(photos, mut draft)) => {
+                        match &outcome {
+                            Ok(suggestion) => draft.suggest(suggestion),
+                            Err(why) => draft.not_suggested(why),
+                        }
+                        self.open_draft(&photos, &draft, &sender);
+                    }
+                    // Only the form that asked is answered: one opened
+                    // since is not waiting for anything.
+                    Some(Describing::Form) => {
+                        if let Some(open) = self.form.as_ref().filter(|open| open.view.is_asking())
+                        {
+                            match &outcome {
+                                Ok(suggestion) => open.view.suggested(suggestion),
+                                Err(why) => open.view.not_suggested(why),
+                            }
+                        }
+                    }
+                    None => {}
+                }
             }
             Msg::TrialChosen(paths) => {
                 let count = paths.len();
@@ -2117,6 +2263,23 @@ impl SimpleComponent for App {
                 self.selected = self.shown().get(index).map(|entry| entry.reading.id);
                 self.refresh();
                 self.split.set_show_content(self.selected.is_some());
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewSuggested(used) => {
+                if let Some(open) = &self.form {
+                    open.view.asking();
+                    open.view.suggested(&works_core::describe::Suggestion {
+                        description: works_core::Prose::new(
+                            "A memoir of a year spent working on a harbor, told season by season.",
+                        )
+                        .ok(),
+                        description_too_long: false,
+                        categories: vec!["Nonfiction".to_owned(), "Memoir".to_owned()],
+                    });
+                    if used {
+                        open.view.use_suggestion();
+                    }
+                }
             }
             #[cfg(feature = "preview")]
             Msg::PreviewFormEnd => {

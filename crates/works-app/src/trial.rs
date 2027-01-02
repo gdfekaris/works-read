@@ -164,6 +164,19 @@ pub fn look_up(
     works_net::catalog::OpenLibrary::new(&client).by_isbn(isbn, cancel)
 }
 
+/// Asks the model what one work is. Only what `asked` holds is sent.
+pub fn describe(
+    key: &ApiKey,
+    model: &'static str,
+    asked: &works_core::describe::Asked,
+    cancel: &Arc<AtomicBool>,
+) -> Result<works_core::describe::Described, ExtractError> {
+    use works_core::describe::Describer;
+    let client = Client::new();
+    works_net::describe::ClaudeDescriber::new(Claude::new(&client, key), model, Effort::Medium)
+        .describe(asked, cancel)
+}
+
 /// Sends a few words to see that the key works.
 pub fn test(
     key: &ApiKey,
