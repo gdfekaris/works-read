@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod date;
+pub mod describe;
 pub mod error;
 pub mod export;
 pub mod ident;
