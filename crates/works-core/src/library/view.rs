@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::export::type_heading;
 use crate::mla::{alphabetical, letters, title_key};
 use crate::model::{Entry, PersonName};
-use crate::{Format, Rating, WorkId, WorkType, Year};
+use crate::{Format, Rating, Role, WorkId, WorkType, Year};
 
 /// What the headings of the list are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +73,8 @@ pub struct Options {
     pub no_description: bool,
     /// Only works in no category.
     pub no_categories: bool,
+    /// Only works that credit this person, in any role.
+    pub person: Option<PersonName>,
 }
 
 impl Options {
@@ -87,6 +89,7 @@ impl Options {
             self.rating.is_some(),
             self.no_description,
             self.no_categories,
+            self.person.is_some(),
         ]
         .into_iter()
         .filter(|on| *on)
@@ -128,7 +131,52 @@ impl Options {
             })
             && (!self.no_description || work.description.is_none())
             && (!self.no_categories || work.categories.is_empty())
+            && (self.person.as_ref())
+                .is_none_or(|person| work.contributors.iter().any(|c| c.name == *person))
     }
+}
+
+/// One person's place on the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Credited {
+    /// How many works credit them. A work read twice is one.
+    pub works: usize,
+    /// The first and the last year a work of theirs was finished.
+    pub years: (Year, Year),
+    /// How many works credit them in each role, in the order roles
+    /// are always listed.
+    pub roles: Vec<(Role, usize)>,
+}
+
+/// What `entries` hold of `person`, or nothing if no work credits
+/// them.
+pub fn credited(entries: &[Entry], person: &PersonName) -> Option<Credited> {
+    let mut works: BTreeMap<WorkId, &Entry> = BTreeMap::new();
+    let mut years: Option<(Year, Year)> = None;
+    for entry in entries {
+        if (entry.work.details.contributors.iter()).any(|c| c.name == *person) {
+            works.insert(entry.work.id, entry);
+            let year = entry.reading.details.year_read;
+            years = Some(years.map_or((year, year), |(first, last)| {
+                (first.min(year), last.max(year))
+            }));
+        }
+    }
+    let roles = (Role::ALL.iter())
+        .map(|role| {
+            let held = |entry: &&&Entry| {
+                (entry.work.details.contributors.iter())
+                    .any(|c| c.name == *person && c.role == *role)
+            };
+            (*role, works.values().filter(held).count())
+        })
+        .filter(|(_, count)| *count > 0)
+        .collect();
+    Some(Credited {
+        works: works.len(),
+        years: years?,
+        roles,
+    })
 }
 
 /// What the filters can offer for a list: the kinds, formats, and
@@ -790,6 +838,46 @@ mod tests {
         ] {
             assert!(filtered.filtered());
         }
+    }
+
+    #[test]
+    fn the_list_can_be_narrowed_to_one_person_whatever_their_part() {
+        use crate::library::form::name_from_text;
+        let person = |text: &str| name_from_text(text).unwrap();
+        let only = |text: &str| {
+            titles(&Options {
+                person: Some(person(text)),
+                ..Options::default()
+            })
+        };
+        assert_eq!(
+            only("Okafor, Ada"),
+            ["Zebra Crossing", "The Salt Road", "The Salt Road"]
+        );
+        // A translator is credited too.
+        assert_eq!(only("O'Connor, Di"), ["Low Tide"]);
+        assert!(only("Nobody, At All").is_empty());
+        let options = Options {
+            person: Some(person("Okafor, Ada")),
+            ..Options::default()
+        };
+        assert_eq!(options.filters(), 1);
+
+        let entries = list();
+        assert_eq!(
+            credited(&entries, &person("Okafor, Ada")),
+            Some(Credited {
+                // Two works, one of them read twice.
+                works: 2,
+                years: (year(2019), year(2020)),
+                roles: vec![(Role::Author, 2)],
+            })
+        );
+        assert_eq!(
+            credited(&entries, &person("O'Connor, Di")).unwrap().roles,
+            [(Role::Translator, 1)]
+        );
+        assert_eq!(credited(&entries, &person("Nobody, At All")), None);
     }
 
     #[test]
