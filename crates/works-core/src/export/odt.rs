@@ -28,7 +28,7 @@ const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:
 
 /// The styles every exported list uses: a serif body, a heading, a
 /// citation with its second and later lines set in by half an inch,
-/// and italics.
+/// an annotation set in as far, and italics.
 fn styles() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -45,6 +45,9 @@ fn styles() -> String {
  </style:style>
  <style:style style:name="Citation" style:family="paragraph" style:parent-style-name="Standard">
   <style:paragraph-properties fo:margin-left="0.5in" fo:text-indent="-0.5in"/>
+ </style:style>
+ <style:style style:name="Annotation" style:family="paragraph" style:parent-style-name="Standard">
+  <style:paragraph-properties fo:margin-left="0.5in"/>
  </style:style>
  <style:style style:name="Italic" style:family="text">
   <style:text-properties fo:font-style="italic"/>
@@ -80,8 +83,15 @@ fn content(listing: &Listing) -> String {
             out.push_str(&xml_text(&heading));
             out.push_str("</text:p>\n");
         }
-        for one in &section.citations {
-            citation(&mut out, one);
+        for one in &section.entries {
+            citation(&mut out, &one.citation);
+            // Under its citation and in line with the citation's
+            // later lines.
+            if let Some(annotation) = &one.annotation {
+                out.push_str("<text:p text:style-name=\"Annotation\">");
+                out.push_str(&xml_text(annotation));
+                out.push_str("</text:p>\n");
+            }
         }
     }
     out.push_str("</office:text></office:body>\n</office:document-content>\n");

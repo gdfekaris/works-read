@@ -61,8 +61,17 @@ fn document(listing: &Listing) -> String {
             run(&mut out, &heading, "<w:b/>");
             out.push_str("</w:p>\n");
         }
-        for one in &section.citations {
-            citation(&mut out, one);
+        for one in &section.entries {
+            citation(&mut out, &one.citation);
+            // Under its citation and in line with the citation's
+            // later lines.
+            if let Some(annotation) = &one.annotation {
+                out.push_str(
+                    "<w:p><w:pPr><w:spacing w:line=\"480\" w:lineRule=\"auto\"/><w:ind w:left=\"720\"/></w:pPr>",
+                );
+                run(&mut out, annotation, "");
+                out.push_str("</w:p>\n");
+            }
         }
     }
     // Letter paper with one-inch margins.

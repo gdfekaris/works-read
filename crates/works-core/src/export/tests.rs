@@ -45,7 +45,7 @@ fn shown(listing: &Listing) -> Vec<(Option<String>, Vec<String>)> {
         .map(|s| {
             (
                 s.heading.clone(),
-                s.citations.iter().map(|c| c.marked()).collect(),
+                s.entries.iter().map(|e| e.citation.marked()).collect(),
             )
         })
         .collect()
@@ -137,7 +137,7 @@ fn by_type_and_by_category() {
         .map(|s| s.heading.clone().unwrap())
         .collect();
     assert_eq!(headings, ["Books", "Films"]);
-    assert_eq!(listing.sections[0].citations.len(), 3);
+    assert_eq!(listing.sections[0].entries.len(), 3);
 
     let listing = arranged(&options(Arrangement::ByCategory));
     assert_eq!(
@@ -406,4 +406,88 @@ fn a_written_list_can_be_read_in_again_as_a_reading_list() {
             .any(|w| w.details.work_type == WorkType::Film)
     );
     assert_eq!(plan.report.rereads, 1);
+}
+
+/// Two works by one author, the first with a description that is
+/// trouble for XML and typed over two lines, the second with none.
+fn described() -> Vec<crate::Entry> {
+    let db = Database::open_in_memory().unwrap();
+    let mut salt = Make::book("The Salt Road").author("Okafor, Ada").done();
+    salt.description =
+        Some(crate::Prose::new("A year on the <salt> road & back.\nTold by season.").unwrap());
+    let zebra = Make::book("Zebra Crossing").author("Okafor, Ada").done();
+    for work in [&salt, &zebra] {
+        db.add_entry(work, &ReadingDetails::in_year(year(2020)), now())
+            .unwrap();
+    }
+    db.entries().unwrap()
+}
+
+const ANNOTATION: &str = "A year on the <salt> road & back. Told by season.";
+
+#[test]
+fn descriptions_follow_their_citations_only_when_asked_for() {
+    let entries = described();
+    let plain = arrange(&entries, &Options::default());
+    assert!(
+        plain.sections[0]
+            .entries
+            .iter()
+            .all(|e| e.annotation.is_none())
+    );
+
+    for arrangement in Arrangement::NAMES.iter().map(|(_, a)| *a) {
+        let listing = arrange(
+            &entries,
+            &Options {
+                arrangement,
+                descriptions: true,
+                ..Options::default()
+            },
+        );
+        let found: Vec<Option<&str>> = (listing.sections.iter())
+            .flat_map(|s| &s.entries)
+            .map(|e| e.annotation.as_deref())
+            .collect();
+        // One paragraph for the work that has a description, nothing
+        // for the one that has none, and the count is still of works.
+        assert_eq!(found, [Some(ANNOTATION), None], "{arrangement:?}");
+        assert_eq!(listing.len(), 2);
+    }
+}
+
+#[test]
+fn an_annotation_is_a_paragraph_of_its_own_set_in_under_the_citation() {
+    let listing = arrange(
+        &described(),
+        &Options {
+            descriptions: true,
+            ..Options::default()
+        },
+    );
+    // The three hyphens still stand for the author above, across the
+    // annotation between the two citations.
+    let zebra = "---. *Zebra Crossing*. Boston: Harbor, 2019. Print.";
+    let bytes = odt::write(&listing).unwrap();
+    assert_eq!(read_back(&bytes), ["2020 (2)", SALT, ANNOTATION, zebra]);
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut content = String::new();
+    archive
+        .by_name("content.xml")
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content.matches("text:style-name=\"Annotation\"").count(), 1);
+
+    let paragraphs = word_paragraphs(&docx::write(&listing).unwrap());
+    assert_eq!(
+        paragraphs,
+        [
+            (false, "2020 (2)".to_owned()),
+            (true, SALT.to_owned()),
+            // Set in, but with no line drawn back.
+            (false, ANNOTATION.to_owned()),
+            (true, zebra.to_owned()),
+        ]
+    );
 }

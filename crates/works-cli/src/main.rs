@@ -43,7 +43,7 @@ Commands:
                    each entry becomes a work and a reading
   report           Say what became of an imported document
   export-document <file.odt|file.docx> [--arrangement <name>]
-                   [--no-hyphens] [--no-counts]
+                   [--no-hyphens] [--no-counts] [--descriptions]
                    Write the list as a document of citations. The
                    arrangements are by-year (the default), by-year-
                    as-read, one-list, by-type, and by-category
@@ -356,7 +356,8 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
                 let folder = args.next().ok_or("--data-dir needs a folder after it")?;
                 data_dir = Some(PathBuf::from(folder));
             }
-            "--reread" | "--new" | "--markdown" | "--no-hyphens" | "--no-counts" | "--apply" => {
+            "--reread" | "--new" | "--markdown" | "--no-hyphens" | "--no-counts"
+            | "--descriptions" | "--apply" => {
                 flags.push(word.to_owned());
             }
             option if option.starts_with("--") => {
@@ -411,6 +412,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
             }
             chosen.hyphens = !flags.iter().any(|flag| flag == "--no-hyphens");
             chosen.counts = !flags.iter().any(|flag| flag == "--no-counts");
+            chosen.descriptions = flags.iter().any(|flag| flag == "--descriptions");
             Command::ExportDocument {
                 file,
                 options: chosen,
@@ -454,9 +456,9 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Request, String> {
             .or(flags.iter().find(|flag| *flag != "--markdown")),
         Command::CheckDocument { .. } => flags.first(),
         Command::Revise { .. } => flags.iter().find(|flag| *flag != "--apply"),
-        Command::ExportDocument { .. } => flags
-            .iter()
-            .find(|flag| !["--no-hyphens", "--no-counts"].contains(&flag.as_str())),
+        Command::ExportDocument { .. } => flags.iter().find(|flag| {
+            !["--no-hyphens", "--no-counts", "--descriptions"].contains(&flag.as_str())
+        }),
         _ => options.first().map(|(option, _)| option).or(flags.first()),
     };
     if let Some(option) = stray {

@@ -81,6 +81,7 @@ pub struct Rows {
     pub work_type: u32,
     pub counts: bool,
     pub hyphens: bool,
+    pub descriptions: bool,
 }
 
 /// What is chosen, from where the rows stand. `years` are the years
@@ -94,6 +95,7 @@ pub fn chosen(rows: Rows, years: &[Year]) -> Choice {
         work_type,
         counts,
         hyphens,
+        descriptions,
     } = rows;
     let kind = FileKind::ALL
         .get(kind as usize)
@@ -130,6 +132,7 @@ pub fn chosen(rows: Rows, years: &[Year]) -> Choice {
             types,
             counts,
             hyphens,
+            descriptions,
         },
     }
 }
@@ -177,8 +180,14 @@ pub fn page(years: &[Year], sender: &ComponentSender<App>) -> gtk::Widget {
     for row in [&arrangement, &first, &last, &work_type] {
         layout.add(row);
     }
+    let descriptions = switch(
+        "Descriptions under each citation",
+        "An annotated list: each work's description follows its citation, where it has one",
+        false,
+    );
     layout.add(&counts);
     layout.add(&hyphens);
+    layout.add(&descriptions);
 
     let save = gtk::Button::builder()
         .label("Save As…")
@@ -196,6 +205,7 @@ pub fn page(years: &[Year], sender: &ComponentSender<App>) -> gtk::Widget {
                 work_type: work_type.selected(),
                 counts: counts.is_active(),
                 hyphens: hyphens.is_active(),
+                descriptions: descriptions.is_active(),
             };
             sender.input(Msg::ExportChosen(chosen(rows, &years)));
         });
@@ -246,6 +256,7 @@ mod tests {
             work_type,
             counts,
             hyphens,
+            descriptions: false,
         }
     }
 
@@ -288,6 +299,20 @@ mod tests {
         assert_eq!(
             chosen(rows(0, 0, 1, 1, 0, true, true), &[]).options.years,
             None
+        );
+    }
+
+    #[test]
+    fn descriptions_are_given_only_when_switched_on() {
+        let asked = Rows {
+            descriptions: true,
+            ..rows(0, 0, 0, 0, 0, true, true)
+        };
+        assert!(chosen(asked, &years()).options.descriptions);
+        assert!(
+            !chosen(rows(1, 3, 0, 0, 0, false, false), &years())
+                .options
+                .descriptions
         );
     }
 

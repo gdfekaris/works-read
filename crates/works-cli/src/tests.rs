@@ -941,3 +941,47 @@ fn a_corrections_command_is_read_with_its_options() {
         [PathBuf::from("/data"), PathBuf::from("/out")]
     );
 }
+
+#[test]
+fn a_document_can_carry_each_works_description() {
+    use std::io::Read;
+    let (data, out) = (temp_dir("annotated-data"), temp_dir("annotated-out"));
+    cli(
+        &data,
+        day(0),
+        &[
+            "add",
+            "--title",
+            "Low Tide",
+            "--author",
+            "Okafor, Ada",
+            "--description",
+            "A memoir of a year on a tidal flat.",
+            "--year-read",
+            "2026",
+        ],
+    )
+    .unwrap();
+    let content = |name: &str, flags: &[&str]| {
+        let file = out.join(name);
+        let mut words = vec!["export-document", file.to_str().unwrap()];
+        words.extend(flags);
+        let said = cli(&data, day(0), &words).unwrap();
+        // The count is of citations, with or without descriptions.
+        assert!(said.starts_with("Wrote 1 citations to "), "{said}");
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut text = String::new();
+        archive
+            .by_name("content.xml")
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        text
+    };
+    assert!(!content("plain.odt", &[]).contains("tidal flat"));
+    let annotated = content("annotated.odt", &["--descriptions"]);
+    assert!(annotated.contains(">A memoir of a year on a tidal flat.</text:p>"));
+    for dir in [data, out] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

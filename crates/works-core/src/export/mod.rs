@@ -63,6 +63,9 @@ pub struct Options {
     /// Whether an entry by the same people as the one above it gives
     /// three hyphens for their names. Only in alphabetical order.
     pub hyphens: bool,
+    /// Whether each citation is followed by the work's description,
+    /// where it has one: an annotated list.
+    pub descriptions: bool,
 }
 
 impl Default for Options {
@@ -73,15 +76,44 @@ impl Default for Options {
             types: Vec::new(),
             counts: true,
             hyphens: true,
+            descriptions: false,
         }
     }
 }
 
-/// One part of a document: a heading, if it has one, and citations.
+/// One work in a document: its citation and, in an annotated list,
+/// what the work is about. The annotation is plain text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub citation: Citation,
+    pub annotation: Option<String>,
+}
+
+impl Listed {
+    fn new(work: &WorkDetails, citation: Citation, descriptions: bool) -> Self {
+        let annotation = (work.description.as_ref())
+            .filter(|_| descriptions)
+            // One paragraph, whatever line breaks the owner typed.
+            .map(|text| {
+                text.as_str()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|text| !text.is_empty());
+        Self {
+            citation,
+            annotation,
+        }
+    }
+}
+
+/// One part of a document: a heading, if it has one, and the works
+/// under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub heading: Option<String>,
-    pub citations: Vec<Citation>,
+    pub entries: Vec<Listed>,
 }
 
 /// A document, ready to be written in any format.
@@ -95,7 +127,7 @@ pub struct Listing {
 impl Listing {
     /// How many citations the document holds.
     pub fn len(&self) -> usize {
-        self.sections.iter().map(|s| s.citations.len()).sum()
+        self.sections.iter().map(|s| s.entries.len()).sum()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -121,12 +153,17 @@ pub fn type_heading(kind: WorkType) -> &'static str {
 }
 
 /// A section of works in alphabetical order.
-fn alphabetical_section(heading: Option<String>, works: &[&WorkDetails], hyphens: bool) -> Section {
+fn alphabetical_section(
+    heading: Option<String>,
+    works: &[&WorkDetails],
+    options: &Options,
+) -> Section {
+    let hyphens = options.hyphens && options.arrangement.is_alphabetical();
     Section {
         heading,
-        citations: works_cited(works, Style::Mla7, hyphens)
+        entries: works_cited(works, Style::Mla7, hyphens)
             .into_iter()
-            .map(|(_, citation)| citation)
+            .map(|(work, citation)| Listed::new(work, citation, options.descriptions))
             .collect(),
     }
 }
@@ -149,7 +186,6 @@ pub fn arrange(entries: &[Entry], options: &Options) -> Listing {
                     || options.types.contains(&entry.work.details.work_type))
         })
         .collect();
-    let hyphens = options.hyphens && options.arrangement.is_alphabetical();
     // Each work once, for the arrangements that list works.
     let mut seen = Vec::new();
     let works: Vec<&Entry> = wanted
@@ -176,11 +212,17 @@ pub fn arrange(entries: &[Entry], options: &Options) -> Listing {
                 .rev()
                 .map(|(year, works)| {
                     if options.arrangement == Arrangement::ByYear {
-                        alphabetical_section(Some(year.to_string()), &works, hyphens)
+                        alphabetical_section(Some(year.to_string()), &works, options)
                     } else {
                         Section {
                             heading: Some(year.to_string()),
-                            citations: works.iter().map(|work| cite(work, Style::Mla7)).collect(),
+                            entries: works
+                                .iter()
+                                .map(|work| {
+                                    let citation = cite(work, Style::Mla7);
+                                    Listed::new(work, citation, options.descriptions)
+                                })
+                                .collect(),
                         }
                     }
                 })
@@ -188,7 +230,7 @@ pub fn arrange(entries: &[Entry], options: &Options) -> Listing {
         }
         Arrangement::OneList => {
             let all: Vec<&WorkDetails> = works.iter().map(|e| &e.work.details).collect();
-            vec![alphabetical_section(None, &all, hyphens)]
+            vec![alphabetical_section(None, &all, options)]
         }
         Arrangement::ByType => WorkType::ALL
             .iter()
@@ -199,7 +241,7 @@ pub fn arrange(entries: &[Entry], options: &Options) -> Listing {
                     .filter(|work| work.work_type == *kind)
                     .collect();
                 (!of_kind.is_empty()).then(|| {
-                    alphabetical_section(Some(type_heading(*kind).to_owned()), &of_kind, hyphens)
+                    alphabetical_section(Some(type_heading(*kind).to_owned()), &of_kind, options)
                 })
             })
             .collect(),
@@ -219,11 +261,11 @@ pub fn arrange(entries: &[Entry], options: &Options) -> Listing {
             }
             let mut sections: Vec<Section> = filed
                 .into_iter()
-                .map(|((_, name), works)| alphabetical_section(Some(name), &works, hyphens))
+                .map(|((_, name), works)| alphabetical_section(Some(name), &works, options))
                 .collect();
             if !unfiled.is_empty() {
                 let heading = Some("Uncategorized".to_owned());
-                sections.push(alphabetical_section(heading, &unfiled, hyphens));
+                sections.push(alphabetical_section(heading, &unfiled, options));
             }
             sections
         }
@@ -258,7 +300,7 @@ pub(crate) fn xml_text(text: &str) -> String {
 pub(crate) fn heading_text(section: &Section, counts: bool) -> Option<String> {
     let heading = section.heading.as_ref()?;
     Some(if counts {
-        format!("{heading} ({})", section.citations.len())
+        format!("{heading} ({})", section.entries.len())
     } else {
         heading.clone()
     })

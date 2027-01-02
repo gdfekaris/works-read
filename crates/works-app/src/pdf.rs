@@ -17,17 +17,32 @@ const MARGIN: f64 = 72.0;
 const HANGING_INDENT: i32 = 36;
 const FONT: &str = "serif 12";
 
+/// What a paragraph is, which decides how it is set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Heading,
+    /// Second and later lines set in.
+    Citation,
+    /// Every line set in as far, under its citation.
+    Annotation,
+}
+
 /// A paragraph laid out to the width of the page's text.
 fn layout(
     context: &cairo::Context,
     text: &str,
     italics: &[(u32, u32)],
-    bold: bool,
+    kind: Kind,
 ) -> pango::Layout {
     let layout = pangocairo::functions::create_layout(context);
     layout.set_font_description(Some(&pango::FontDescription::from_string(FONT)));
     layout.set_text(text);
-    layout.set_width(((PAGE_WIDTH - 2.0 * MARGIN) as i32) * pango::SCALE);
+    let set_in = if kind == Kind::Annotation {
+        HANGING_INDENT
+    } else {
+        0
+    };
+    layout.set_width(((PAGE_WIDTH - 2.0 * MARGIN) as i32 - set_in) * pango::SCALE);
     layout.set_wrap(pango::WrapMode::WordChar);
     layout.set_line_spacing(2.0);
     let attributes = pango::AttrList::new();
@@ -37,10 +52,10 @@ fn layout(
         italic.set_end_index(*end);
         attributes.insert(italic);
     }
-    if bold {
-        attributes.insert(pango::AttrInt::new_weight(pango::Weight::Bold));
-    } else {
-        layout.set_indent(-HANGING_INDENT * pango::SCALE);
+    match kind {
+        Kind::Heading => attributes.insert(pango::AttrInt::new_weight(pango::Weight::Bold)),
+        Kind::Citation => layout.set_indent(-HANGING_INDENT * pango::SCALE),
+        Kind::Annotation => {}
     }
     layout.set_attributes(Some(&attributes));
     layout
@@ -65,7 +80,7 @@ fn words(citation: &Citation) -> (String, Vec<(u32, u32)>) {
 fn heading(section: &Section, counts: bool) -> Option<String> {
     let name = section.heading.as_ref()?;
     Some(if counts {
-        format!("{name} ({})", section.citations.len())
+        format!("{name} ({})", section.entries.len())
     } else {
         name.clone()
     })
@@ -85,32 +100,37 @@ pub fn write(listing: &Listing) -> Result<Vec<u8>, String> {
     // Double spacing opens the lines within a paragraph but leaves
     // nothing after its last line, so the same gap, one line's height,
     // is put between paragraphs.
-    let gap = f64::from(layout(&context, "X", &[], false).pixel_size().1);
+    let gap = f64::from(layout(&context, "X", &[], Kind::Citation).pixel_size().1);
     let bottom = PAGE_HEIGHT - MARGIN;
     let mut y = MARGIN;
-    let mut place = |paragraph: &pango::Layout, keep_with_next: f64| -> Result<(), String> {
-        let height = f64::from(paragraph.pixel_size().1);
-        // A paragraph that will not fit starts the next page, and a
-        // heading is never left alone at the foot of one.
-        if y > MARGIN && y + height + keep_with_next > bottom {
-            context.show_page().map_err(failed)?;
-            y = MARGIN;
-        }
-        context.move_to(MARGIN, y);
-        pangocairo::functions::show_layout(&context, paragraph);
-        y += height + gap;
-        Ok(())
-    };
+    let mut place =
+        |paragraph: &pango::Layout, set_in: f64, keep_with_next: f64| -> Result<(), String> {
+            let height = f64::from(paragraph.pixel_size().1);
+            // A paragraph that will not fit starts the next page, and a
+            // heading is never left alone at the foot of one.
+            if y > MARGIN && y + height + keep_with_next > bottom {
+                context.show_page().map_err(failed)?;
+                y = MARGIN;
+            }
+            context.move_to(MARGIN + set_in, y);
+            pangocairo::functions::show_layout(&context, paragraph);
+            y += height + gap;
+            Ok(())
+        };
 
     for section in &listing.sections {
         if let Some(text) = heading(section, listing.counts) {
-            let paragraph = layout(&context, &text, &[], true);
+            let paragraph = layout(&context, &text, &[], Kind::Heading);
             let line = f64::from(paragraph.pixel_size().1);
-            place(&paragraph, line * 2.0)?;
+            place(&paragraph, 0.0, line * 2.0)?;
         }
-        for citation in &section.citations {
-            let (text, italics) = words(citation);
-            place(&layout(&context, &text, &italics, false), 0.0)?;
+        for entry in &section.entries {
+            let (text, italics) = words(&entry.citation);
+            place(&layout(&context, &text, &italics, Kind::Citation), 0.0, 0.0)?;
+            if let Some(annotation) = &entry.annotation {
+                let paragraph = layout(&context, annotation, &[], Kind::Annotation);
+                place(&paragraph, f64::from(HANGING_INDENT), 0.0)?;
+            }
         }
     }
     drop(context);
@@ -125,6 +145,8 @@ pub fn write(listing: &Listing) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    use works_core::export::Listed;
+
     use super::*;
 
     fn listing(citations: usize) -> Listing {
@@ -135,7 +157,13 @@ mod tests {
         Listing {
             sections: vec![Section {
                 heading: Some("2020".to_owned()),
-                citations: vec![one; citations],
+                entries: vec![
+                    Listed {
+                        citation: one,
+                        annotation: None,
+                    };
+                    citations
+                ],
             }],
             counts: true,
         }
@@ -165,6 +193,24 @@ mod tests {
     }
 
     #[test]
+    fn descriptions_under_the_citations_make_the_list_longer() {
+        let mut annotated = listing(40);
+        for entry in &mut annotated.sections[0].entries {
+            entry.annotation = Some(
+                "A novel of a family of salt traders on a northern coast, told in three parts \
+                 over forty years."
+                    .to_owned(),
+            );
+        }
+        let (plain, annotated) = (write(&listing(40)).unwrap(), write(&annotated).unwrap());
+        assert!(pages(&annotated) > pages(&plain));
+        if let Some(folder) = std::env::var_os("WORKS_WRITE_PDF") {
+            let file = std::path::Path::new(&folder).join("annotated.pdf");
+            std::fs::write(file, &annotated).unwrap();
+        }
+    }
+
+    #[test]
     fn an_empty_list_is_still_a_file_that_opens() {
         let empty = write(&Listing {
             sections: Vec::new(),
@@ -189,9 +235,12 @@ mod tests {
         let hostile = Listing {
             sections: vec![Section {
                 heading: Some("<b>2020</b> (x) Tj ET".to_owned()),
-                citations: vec![Citation::from_marked(
-                    "</i> & <span> ) Tj /F1 99 Tf (injected) *%PDF* endobj",
-                )],
+                entries: vec![Listed {
+                    citation: Citation::from_marked(
+                        "</i> & <span> ) Tj /F1 99 Tf (injected) *%PDF* endobj",
+                    ),
+                    annotation: Some("</i> ) Tj (injected) <b>%PDF</b> endobj".to_owned()),
+                }],
             }],
             counts: false,
         };
