@@ -25,6 +25,7 @@ use crate::chosen_page;
 use crate::citation::CitationText;
 use crate::details;
 use crate::export_page::{self, Choice, FileKind};
+use crate::filters::{self, Filter, Filters};
 use crate::form::{FormView, Purpose};
 use crate::key_page::{self, Held};
 use crate::list::{List, Row};
@@ -103,8 +104,7 @@ pub enum Msg {
     GroupBy(Grouping),
     OrderBy(Order),
     /// Show one year only, or every year.
-    OnlyYear(Option<Year>),
-    OnlyReview(bool),
+    Filter(Filter),
     Selected(Option<ReadingId>),
     /// The entry's page was left, on a narrow window.
     Closed,
@@ -302,9 +302,10 @@ pub struct App {
     stack: gtk::Stack,
     nothing_found: adw::StatusPage,
     title: adw::WindowTitle,
-    years: gtk::DropDown,
-    /// The choice to show only what needs review.
-    review: gtk::CheckButton,
+    filters: Filters,
+    /// On the page that stands in for an empty list, while filters
+    /// are what emptied it.
+    clear_filters: gtk::Button,
     toasts: adw::ToastOverlay,
     /// The trash's window while it is open, and the rows in it.
     trash: Option<(adw::Dialog, gtk::ListBox)>,
@@ -485,9 +486,9 @@ impl App {
         if self.options.grouping == Grouping::Category {
             count = self.shown().len().min(count);
         }
-        // With nothing left to review, the choice would only be clutter.
-        self.review
-            .set_visible(view::review_offered(&self.entries, &self.options));
+        self.nothing_found
+            .set_description(Some(filters::nothing_found(&self.options)));
+        self.clear_filters.set_visible(self.options.filtered());
         let total = self.entries.len();
         self.title.set_subtitle(&match (total, count) {
             (0, _) => String::new(),
@@ -510,27 +511,13 @@ impl App {
         self.show_entry();
     }
 
-    /// Fills the year menu from the list. Keeps the year chosen if it
-    /// still has entries.
-    fn fill_years(&mut self) {
-        let years = view::years(&self.entries);
-        let mut names = vec!["All years".to_owned()];
-        names.extend(
-            years
-                .iter()
-                .map(|(year, count)| format!("{year} ({count})")),
-        );
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let chosen = self
-            .options
-            .year
-            .and_then(|year| years.iter().position(|(y, _)| *y == year))
-            .and_then(|index| u32::try_from(index + 1).ok());
-        if chosen.is_none() {
-            self.options.year = None;
-        }
-        self.years.set_model(Some(&gtk::StringList::new(&names)));
-        self.years.set_selected(chosen.unwrap_or(0));
+    /// Makes the filter panel offer what the list now has, and show
+    /// the filters that are on. One the list no longer has anything
+    /// for is taken off.
+    fn fill_filters(&mut self) {
+        let review = view::review_offered(&self.entries, &self.options);
+        self.filters
+            .show(view::offered(&self.entries), review, &mut self.options);
     }
 
     /// Shows the selected entry's page, or the page that asks for a
@@ -888,7 +875,7 @@ impl App {
             self.selected = select;
         }
         self.load();
-        self.fill_years();
+        self.fill_filters();
         self.refresh();
         if self.selected.is_some() {
             self.split.set_show_content(true);
@@ -1128,6 +1115,15 @@ impl SimpleComponent for App {
             "Nothing Found",
             "No entry matches what you searched for.",
         );
+        let clear_filters = gtk::Button::builder()
+            .label("Clear Filters")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .visible(false)
+            .build();
+        let s = sender.clone();
+        clear_filters.connect_clicked(move |_| s.input(Msg::Filter(Filter::Clear)));
+        nothing_found.set_child(Some(&clear_filters));
         stack.add_named(&nothing_found, Some("nothing"));
 
         // Open the reading list. A failure is said in words where the
@@ -1168,13 +1164,11 @@ impl SimpleComponent for App {
             }
         }
 
-        // The view menu: headings, order, year, and what needs review.
+        // The view menu: headings and order.
         let grouping_names: Vec<&str> = GROUPINGS.iter().map(|(name, _)| *name).collect();
         let order_names: Vec<&str> = ORDERS.iter().map(|(name, _)| *name).collect();
         let (group_row, group) = choice("Headings", &grouping_names);
         let (order_row, order) = choice("Order", &order_names);
-        let (year_row, years) = choice("Year", &["All years"]);
-        let review = gtk::CheckButton::with_label("Only what needs review");
         let view_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(10)
@@ -1183,10 +1177,9 @@ impl SimpleComponent for App {
             .margin_start(10)
             .margin_end(10)
             .build();
-        for row in [&group_row, &order_row, &year_row] {
+        for row in [&group_row, &order_row] {
             view_box.append(row);
         }
-        view_box.append(&review);
         let s = sender.clone();
         group.connect_selected_notify(move |drop| {
             if let Some((_, grouping)) = GROUPINGS.get(drop.selected() as usize) {
@@ -1200,21 +1193,10 @@ impl SimpleComponent for App {
             }
         });
         let s = sender.clone();
-        years.connect_selected_notify(move |drop| {
-            // "2020 (12)": the year is the first word. "All years" is
-            // no year.
-            let year = drop
-                .selected_item()
-                .and_downcast::<gtk::StringObject>()
-                .and_then(|item| item.string().split(' ').next().and_then(|y| y.parse().ok()))
-                .and_then(|year| Year::new(year).ok());
-            s.input(Msg::OnlyYear(year));
-        });
-        let s = sender.clone();
-        review.connect_toggled(move |check| s.input(Msg::OnlyReview(check.is_active())));
+        let filters = Filters::new(move |filter| s.input(Msg::Filter(filter)));
         let view_menu = gtk::MenuButton::builder()
             .icon_name("view-sort-descending-symbolic")
-            .tooltip_text("Headings, Order, and Year")
+            .tooltip_text("Headings and Order")
             .popover(&gtk::Popover::builder().child(&view_box).build())
             .build();
 
@@ -1329,6 +1311,7 @@ impl SimpleComponent for App {
         add.connect_clicked(move |_| s.input(Msg::Add));
         list_header.pack_start(&add);
         list_header.pack_start(&search_button);
+        list_header.pack_start(&filters.button);
         list_header.pack_end(&main_menu);
         list_header.pack_end(&view_menu);
         let list_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1451,8 +1434,8 @@ impl SimpleComponent for App {
             stack,
             nothing_found,
             title,
-            years,
-            review,
+            filters,
+            clear_filters,
             toasts,
             trash: None,
             form: None,
@@ -1485,7 +1468,7 @@ impl SimpleComponent for App {
             model.entries.len(),
             started.elapsed()
         );
-        model.fill_years();
+        model.fill_filters();
         model.refresh();
         #[cfg(feature = "preview")]
         eprintln!("preview: list ready after {:?}", started.elapsed());
@@ -1522,20 +1505,11 @@ impl SimpleComponent for App {
                     self.refresh();
                 }
             }
-            Msg::OnlyYear(year) => {
-                if self.options.year != year {
-                    self.options.year = year;
-                    self.refresh();
-                }
-            }
-            Msg::OnlyReview(only) => {
-                if self.options.review_only != only {
-                    self.options.review_only = only;
-                    self.nothing_found.set_description(Some(if only {
-                        "No entry shown needs review."
-                    } else {
-                        "No entry matches what you searched for."
-                    }));
+            Msg::Filter(filter) => {
+                let before = self.options.clone();
+                filter.apply(&mut self.options);
+                if self.options != before {
+                    self.fill_filters();
                     self.refresh();
                 }
             }
@@ -2289,7 +2263,7 @@ impl SimpleComponent for App {
                 }
                 self.selected = None;
                 self.load();
-                self.fill_years();
+                self.fill_filters();
                 self.refresh();
                 let toast = plain_toast("Moved to the trash.");
                 toast.set_button_label(Some("Undo"));
@@ -2303,7 +2277,7 @@ impl SimpleComponent for App {
                     return self.problem(&problem);
                 }
                 self.load();
-                self.fill_years();
+                self.fill_filters();
                 self.selected = Some(reading);
                 self.refresh();
                 self.fill_trash(&sender);

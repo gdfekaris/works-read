@@ -11,6 +11,7 @@
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
 //!   `chosen`, `all`, `sort`, `save`, `keep`, `key`, `usekey`,
 //!   `appearance:WORD` (system, light, or dark, as the menu sets it),
+//!   `filter:WHAT` (see below),
 //!   `draft:FILE;FILE`, `needkey`, `needpass`,
 //!   `suggested`, `used`, `size:WxH`.
 //!   `dark` asks for the dark look.
@@ -27,6 +28,7 @@ use gtk::glib;
 use relm4::ComponentSender;
 
 use crate::app::{App, Msg};
+use crate::filters::Filter;
 
 pub fn data_folder() -> Option<PathBuf> {
     std::env::var_os("WORKS_READ_PREVIEW_DATA").map(PathBuf::from)
@@ -87,7 +89,29 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
         let message = match what {
             "search" => Some(Msg::Search(value.to_owned())),
             "appearance" => value.parse().ok().map(Msg::Appearance),
-            "review" => Some(Msg::OnlyReview(true)),
+            "review" => Some(Msg::Filter(Filter::Review(true))),
+            // A filter, as chosen in the panel: `filter:kind=film`,
+            // `format=audiobook`, `category=Travel`, `rating=4` (0 for
+            // not rated), `year=2020`, `nodesc`, `nocat`, `clear`.
+            "filter" => {
+                let (what, word) = value.split_once('=').unwrap_or((value, ""));
+                let filter = match what {
+                    "kind" => word.parse().ok().map(|kind| Filter::Kind(Some(kind))),
+                    "format" => word.parse().ok().map(|format| Filter::Format(Some(format))),
+                    "category" => Some(Filter::Category(Some(word.to_owned()))),
+                    "rating" => (word.parse().ok())
+                        .and_then(crate::filters::rated)
+                        .map(|rated| Filter::Rating(Some(rated))),
+                    "year" => (word.parse().ok())
+                        .and_then(|year| works_core::Year::new(year).ok())
+                        .map(|year| Filter::Year(Some(year))),
+                    "nodesc" => Some(Filter::NoDescription(true)),
+                    "nocat" => Some(Filter::NoCategories(true)),
+                    "clear" => Some(Filter::Clear),
+                    _ => None,
+                };
+                filter.map(Msg::Filter)
+            }
             "trash" => Some(Msg::ShowTrash),
             "delete" => Some(Msg::DeleteSelected),
             "chosen" => Some(Msg::ShowPage(crate::app::Page::Chosen)),

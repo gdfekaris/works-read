@@ -7,6 +7,7 @@ mod chosen_page;
 mod citation;
 mod details;
 mod export_page;
+mod filters;
 mod form;
 mod key_page;
 mod list;
