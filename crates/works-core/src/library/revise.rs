@@ -42,12 +42,16 @@
 //! `first_published`, `accessed`, `edition`, `volume`, `series`,
 //! `medium`, `isbn`, `language`, `page_count`, `description`, `notes`,
 //! and `cite_as`.
+//! `categories`, when given, is the whole list of the work's
+//! categories by name, as the form takes them between commas (so a
+//! name cannot hold one).
 //! `remarks` are for whoever reviews the file, and are not stored.
 //!
 //! A correction states only what changes: whatever it leaves out
-//! (or gives as `null`) stays as it is, and so do the work's
-//! categories and the soft facts recorded about it. To empty a field,
-//! give it as `""`; to remove every credit, give `people` as `[]`.
+//! (or gives as `null`) stays as it is, and so do the soft facts
+//! recorded about the work. To empty a field, give it as `""`; to
+//! remove every credit or category, give `people` or `categories` as
+//! `[]`.
 //! Nothing is emptied by being forgotten, and the review page and the
 //! command's report name each field a correction empties. A corrected
 //! work is no longer marked as needing review.
@@ -189,6 +193,7 @@ struct Stated {
     description: Option<String>,
     notes: Option<String>,
     cite_as: Option<String>,
+    categories: Option<Vec<String>>,
     #[serde(default)]
     remarks: Vec<String>,
 }
@@ -275,6 +280,9 @@ impl Stated {
                 form.set(field, text);
             }
         }
+        if let Some(names) = &self.categories {
+            form.set(Field::Categories, &names.join(", "));
+        }
         let mut work = form.to_details()?;
         for credit in self.people.iter().flatten() {
             work.contributors.push(Contributor {
@@ -315,6 +323,9 @@ impl Revision {
             .collect();
         if !self.work.details.contributors.is_empty() && self.corrected.contributors.is_empty() {
             names.push("People");
+        }
+        if !self.work.details.categories.is_empty() && self.corrected.categories.is_empty() {
+            names.push("Categories");
         }
         names
     }
@@ -432,6 +443,17 @@ pub fn review_page(revisions: &[Revision]) -> String {
             entries.push_str(&format!(
                 "<div class=\"n\">Notes: {}</div>\n",
                 text(notes.as_str())
+            ));
+        }
+        if revision.corrected.categories != revision.work.details.categories
+            && !revision.corrected.categories.is_empty()
+        {
+            let names: Vec<&str> = (revision.corrected.categories.iter())
+                .map(|category| category.as_str())
+                .collect();
+            entries.push_str(&format!(
+                "<div class=\"n\">Categories: {}</div>\n",
+                text(&names.join("; "))
             ));
         }
         let emptied = revision.emptied();
@@ -619,6 +641,35 @@ mod tests {
         assert!(emptied.contains(&"Series") && emptied.contains(&"People"));
         let page = review_page(&revisions);
         assert!(page.contains("<div class=\"x\">Emptied: "), "{page}");
+    }
+
+    #[test]
+    fn categories_are_kept_unless_given_and_then_replaced_whole() {
+        let one = |categories: &str| {
+            let stated =
+                format!("{{\"work\": \"{ID}\", \"was\": \"{WAS}\", \"categories\": {categories}}}");
+            planned(&stated)
+        };
+        let names = |revision: &Revision| -> Vec<String> {
+            (revision.corrected.categories.iter())
+                .map(ToString::to_string)
+                .collect()
+        };
+        // The work is filed under Fiction to begin with.
+        let revisions = one("[\"Travel\", \"<b>History</b>\"]").unwrap();
+        assert_eq!(names(&revisions[0]), ["<b>History</b>", "Travel"]);
+        assert!(revisions[0].emptied().is_empty());
+        let page = review_page(&revisions);
+        assert!(page.contains("Categories: &lt;b&gt;History&lt;/b&gt;; Travel"));
+
+        let revisions = one("[]").unwrap();
+        assert!(names(&revisions[0]).is_empty());
+        assert_eq!(revisions[0].emptied(), ["Categories"]);
+
+        assert!(matches!(
+            one("[\"Travel\", \"travel\"]"),
+            Err(Problem::Invalid { number: 1, .. })
+        ));
     }
 
     #[test]
