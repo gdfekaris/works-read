@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::export::type_heading;
 use crate::mla::{alphabetical, letters, title_key};
 use crate::model::{Entry, PersonName};
-use crate::{WorkId, WorkType, Year};
+use crate::{Format, Rating, WorkId, WorkType, Year};
 
 /// What the headings of the list are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +40,15 @@ pub enum Order {
     Added,
 }
 
+/// Which entries to show by the rating of the reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rated {
+    /// Rated this or higher.
+    AtLeast(Rating),
+    /// Not rated at all.
+    Not,
+}
+
 /// What to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -52,6 +61,119 @@ pub struct Options {
     pub year: Option<Year>,
     /// Only entries marked for review.
     pub review_only: bool,
+    /// Only works of this kind.
+    pub kind: Option<WorkType>,
+    /// Only works in this format.
+    pub format: Option<Format>,
+    /// Only works in the category of this name, capitals aside.
+    pub category: Option<String>,
+    /// Only readings rated so.
+    pub rating: Option<Rated>,
+    /// Only works that have no description.
+    pub no_description: bool,
+    /// Only works in no category.
+    pub no_categories: bool,
+}
+
+impl Options {
+    /// How many filters are on. The search is not one.
+    pub fn filters(&self) -> usize {
+        [
+            self.year.is_some(),
+            self.review_only,
+            self.kind.is_some(),
+            self.format.is_some(),
+            self.category.is_some(),
+            self.rating.is_some(),
+            self.no_description,
+            self.no_categories,
+        ]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+    }
+
+    /// Whether anything but the search narrows the list.
+    pub fn filtered(&self) -> bool {
+        self.filters() > 0
+    }
+
+    /// Takes every filter off. The search, the headings, and the order
+    /// stay as they are.
+    pub fn clear_filters(&mut self) {
+        *self = Self {
+            grouping: self.grouping,
+            order: self.order,
+            search: std::mem::take(&mut self.search),
+            ..Self::default()
+        };
+    }
+
+    /// Whether the filters let an entry through. The search is apart.
+    fn lets_through(&self, entry: &Entry) -> bool {
+        let work = &entry.work.details;
+        let rating = entry.reading.details.rating;
+        self.year
+            .is_none_or(|year| entry.reading.details.year_read == year)
+            && (!self.review_only || work.needs_review)
+            && self.kind.is_none_or(|kind| work.work_type == kind)
+            && self.format.is_none_or(|format| work.format == format)
+            && self.category.as_ref().is_none_or(|wanted| {
+                let wanted = wanted.to_lowercase();
+                (work.categories.iter()).any(|category| category.as_str().to_lowercase() == wanted)
+            })
+            && self.rating.is_none_or(|rated| match rated {
+                Rated::AtLeast(least) => rating.is_some_and(|rating| rating >= least),
+                Rated::Not => rating.is_none(),
+            })
+            && (!self.no_description || work.description.is_none())
+            && (!self.no_categories || work.categories.is_empty())
+    }
+}
+
+/// What the filters can offer for a list: the kinds, formats, and
+/// categories that occur in it, each with how many entries have it.
+/// A choice that would find nothing is not offered.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    /// Newest first.
+    pub years: Vec<(Year, usize)>,
+    /// In the order kinds are always listed.
+    pub kinds: Vec<(WorkType, usize)>,
+    pub formats: Vec<(Format, usize)>,
+    /// In alphabetical order, capitals aside.
+    pub categories: Vec<(String, usize)>,
+}
+
+/// What the filters offer for `entries`.
+pub fn offered(entries: &[Entry]) -> Offered {
+    let mut categories: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for entry in entries {
+        for category in &entry.work.details.categories {
+            categories
+                .entry(category.as_str().to_lowercase())
+                .or_insert_with(|| (category.to_string(), 0))
+                .1 += 1;
+        }
+    }
+    Offered {
+        years: years(entries),
+        kinds: (WorkType::ALL.iter())
+            .map(|kind| {
+                let found = |entry: &&Entry| entry.work.details.work_type == *kind;
+                (*kind, entries.iter().filter(found).count())
+            })
+            .filter(|(_, count)| *count > 0)
+            .collect(),
+        formats: (Format::ALL.iter())
+            .map(|format| {
+                let found = |entry: &&Entry| entry.work.details.format == *format;
+                (*format, entries.iter().filter(found).count())
+            })
+            .filter(|(_, count)| *count > 0)
+            .collect(),
+        categories: categories.into_values().collect(),
+    }
 }
 
 /// A heading and the entries under it, each given by its place in the
@@ -172,13 +294,7 @@ pub fn view(entries: &[Entry], options: &Options) -> Vec<Section> {
     let shown: Vec<usize> = entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| {
-            options
-                .year
-                .is_none_or(|year| entry.reading.details.year_read == year)
-                && (!options.review_only || entry.work.details.needs_review)
-                && matches(entry, &options.search)
-        })
+        .filter(|(_, entry)| options.lets_through(entry) && matches(entry, &options.search))
         .map(|(index, _)| index)
         .collect();
     let sorted = |mut rows: Vec<usize>| {
@@ -329,14 +445,22 @@ mod tests {
             .by(crate::Role::Translator, "O'Connor, Di")
             .no_date()
             .done();
+        let tide = crate::WorkDetails {
+            format: Format::Audiobook,
+            ..tide
+        };
+        let rated = |y: i64, position: u32, stars: i64| ReadingDetails {
+            rating: Some(Rating::new(stars).unwrap()),
+            ..read(y, position)
+        };
         let mut film = Make::of(WorkType::Film, "Mornings")
             .short("Harbor Pictures")
             .date("2010")
             .done();
         film.needs_review = true;
-        db.add_entry(&zebra, &read(2020, 0), at(0)).unwrap();
+        db.add_entry(&zebra, &rated(2020, 0, 5), at(0)).unwrap();
         db.add_entry(&tide, &read(2020, 1), at(1)).unwrap();
-        let (salt_id, _) = db.add_entry(&salt, &read(2020, 2), at(2)).unwrap();
+        let (salt_id, _) = db.add_entry(&salt, &rated(2020, 2, 4), at(2)).unwrap();
         db.add_entry(&film, &read(2019, 0), at(3)).unwrap();
         db.add_reading(salt_id, &read(2019, 1), at(4)).unwrap();
         db.entries().unwrap()
@@ -563,6 +687,122 @@ mod tests {
             ..Options::default()
         };
         assert!(view(&list(), &none).is_empty());
+    }
+
+    #[test]
+    fn the_list_can_be_narrowed_by_what_an_entry_is_and_what_it_lacks() {
+        let only = |options: Options| titles(&options);
+        let all = Options::default;
+        assert_eq!(
+            only(Options {
+                kind: Some(WorkType::Film),
+                ..all()
+            }),
+            ["Mornings"]
+        );
+        assert_eq!(
+            only(Options {
+                format: Some(Format::Audiobook),
+                ..all()
+            }),
+            ["Low Tide"]
+        );
+        // Whatever the capitals; and a work read twice is there twice.
+        assert_eq!(
+            only(Options {
+                category: Some("HISTORY".to_owned()),
+                ..all()
+            }),
+            ["The Salt Road", "The Salt Road"]
+        );
+        assert_eq!(
+            only(Options {
+                no_categories: true,
+                ..all()
+            }),
+            ["Low Tide", "Mornings"]
+        );
+        assert_eq!(
+            only(Options {
+                no_description: true,
+                ..all()
+            }),
+            ["Zebra Crossing", "Low Tide", "Mornings"]
+        );
+        // A rating is of a reading: the one of 2020 was given four.
+        let rated = |rated| {
+            only(Options {
+                rating: Some(rated),
+                ..all()
+            })
+        };
+        let stars = |n| Rated::AtLeast(Rating::new(n).unwrap());
+        assert_eq!(rated(stars(5)), ["Zebra Crossing"]);
+        assert_eq!(rated(stars(4)), ["Zebra Crossing", "The Salt Road"]);
+        assert_eq!(rated(stars(1)), ["Zebra Crossing", "The Salt Road"]);
+        assert_eq!(rated(Rated::Not), ["Low Tide", "Mornings", "The Salt Road"]);
+    }
+
+    #[test]
+    fn filters_add_to_each_other_and_to_the_search() {
+        let mut options = Options {
+            category: Some("Travel".to_owned()),
+            year: Some(year(2020)),
+            ..Options::default()
+        };
+        assert_eq!(titles(&options), ["Zebra Crossing", "The Salt Road"]);
+        options.search = "salt".to_owned();
+        assert_eq!(titles(&options), ["The Salt Road"]);
+        options.no_description = true;
+        assert!(titles(&options).is_empty());
+        assert_eq!(options.filters(), 3);
+
+        // Cleared, the filters go and the rest stays.
+        options.grouping = Grouping::None;
+        options.order = Order::Title;
+        assert!(options.filtered());
+        options.clear_filters();
+        assert!(!options.filtered());
+        assert_eq!(
+            options,
+            Options {
+                grouping: Grouping::None,
+                order: Order::Title,
+                search: "salt".to_owned(),
+                ..Options::default()
+            }
+        );
+        // A search alone is not a filter.
+        assert_eq!(titles(&options), ["The Salt Road", "The Salt Road"]);
+        for filtered in [
+            Options {
+                review_only: true,
+                ..Options::default()
+            },
+            Options {
+                rating: Some(Rated::Not),
+                ..Options::default()
+            },
+            Options {
+                no_categories: true,
+                ..Options::default()
+            },
+        ] {
+            assert!(filtered.filtered());
+        }
+    }
+
+    #[test]
+    fn the_filters_offer_only_what_the_list_has_with_its_counts() {
+        let found = offered(&list());
+        assert_eq!(found.years, [(year(2020), 3), (year(2019), 2)]);
+        assert_eq!(found.kinds, [(WorkType::Book, 4), (WorkType::Film, 1)]);
+        assert_eq!(found.formats, [(Format::Print, 4), (Format::Audiobook, 1)]);
+        assert_eq!(
+            found.categories,
+            [("History".to_owned(), 2), ("Travel".to_owned(), 3)]
+        );
+        assert_eq!(offered(&[]), Offered::default());
     }
 
     #[test]
