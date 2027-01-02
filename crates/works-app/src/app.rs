@@ -90,12 +90,16 @@ pub fn explain(problem: &works_core::Error) -> String {
 pub struct Init {
     pub protections: Protections,
     pub start: Start,
+    /// Where the owner's choice of a light or dark window is kept.
+    pub appearance_file: std::path::PathBuf,
 }
 
 /// Something the owner did, or that follows from it.
 #[derive(Debug)]
 pub enum Msg {
     Search(String),
+    /// The owner chose a light or dark window, or the desktop's.
+    Appearance(works_core::Appearance),
     GroupBy(Grouping),
     OrderBy(Order),
     /// Show one year only, or every year.
@@ -232,6 +236,7 @@ const ORDERS: &[(&str, Order)] = &[
 
 pub struct App {
     db: Option<Database>,
+    appearance_file: std::path::PathBuf,
     /// Every entry on the list, in the database's order.
     entries: Vec<Entry>,
     /// For an entry imported from the old document, its wording there.
@@ -952,6 +957,8 @@ impl SimpleComponent for App {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         crate::look::install();
+        let appearance = works_core::appearance::read(&init.appearance_file);
+        crate::look::show(appearance);
 
         let notice = adw::Banner::builder()
             .button_label("_Dismiss")
@@ -1106,6 +1113,46 @@ impl SimpleComponent for App {
             });
             menu_box.append(&button);
         }
+        // The one setting: a light window, a dark one, or the
+        // desktop's. It stays open while the owner tries each.
+        menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        menu_box.append(
+            &gtk::Label::builder()
+                .label("Appearance")
+                .xalign(0.0)
+                .margin_top(6)
+                .margin_start(9)
+                .css_classes(["dim-label", "caption"])
+                .build(),
+        );
+        let looks = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .homogeneous(true)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(6)
+            .margin_end(6)
+            .css_classes(["linked"])
+            .build();
+        let mut first: Option<gtk::ToggleButton> = None;
+        for choice in works_core::Appearance::ALL {
+            let button = gtk::ToggleButton::builder()
+                .label(choice.label())
+                .active(*choice == appearance)
+                .build();
+            match &first {
+                Some(first) => button.set_group(Some(first)),
+                None => first = Some(button.clone()),
+            }
+            let s = sender.clone();
+            button.connect_toggled(move |button| {
+                if button.is_active() {
+                    s.input(Msg::Appearance(*choice));
+                }
+            });
+            looks.append(&button);
+        }
+        menu_box.append(&looks);
         let main_menu = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text("Main Menu")
@@ -1257,6 +1304,7 @@ impl SimpleComponent for App {
 
         let mut model = App {
             db,
+            appearance_file: init.appearance_file,
             entries: Vec::new(),
             originals,
             options: Options::default(),
@@ -2066,6 +2114,14 @@ impl SimpleComponent for App {
             Msg::PreviewFormEnd => {
                 if let Some(open) = &self.form {
                     open.view.scroll_to_end();
+                }
+            }
+            Msg::Appearance(choice) => {
+                crate::look::show(choice);
+                // The window has changed either way; only remembering
+                // it for next time can fail.
+                if let Err(problem) = works_core::appearance::write(&self.appearance_file, choice) {
+                    self.say(&explain(&problem));
                 }
             }
             Msg::About => {

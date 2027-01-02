@@ -1,5 +1,18 @@
 //! The app's look: its stylesheet, and the dark colours laid over it
-//! while the system asks for a dark look.
+//! while the window is dark, by the owner's choice or the system's.
+
+use works_core::Appearance;
+
+/// Makes the window light, dark, or as the desktop is set. The dark
+/// colours follow by themselves, through the notice `install` asked
+/// for.
+pub fn show(choice: Appearance) {
+    adw::StyleManager::default().set_color_scheme(match choice {
+        Appearance::System => adw::ColorScheme::Default,
+        Appearance::Light => adw::ColorScheme::ForceLight,
+        Appearance::Dark => adw::ColorScheme::ForceDark,
+    });
+}
 
 pub fn install() {
     relm4::set_global_css(include_str!("style.css"));

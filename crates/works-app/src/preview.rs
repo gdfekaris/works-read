@@ -10,6 +10,7 @@
 //!   `search:words`, `select:N` (the Nth entry shown, from 0),
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
 //!   `chosen`, `all`, `sort`, `save`, `keep`, `key`, `usekey`,
+//!   `appearance:WORD` (system, light, or dark, as the menu sets it),
 //!   `draft:FILE;FILE`, `size:WxH`.
 //!   `dark` asks for the dark look.
 //! - `WORKS_READ_PREVIEW_CSS`: a stylesheet to lay over the app's own,
@@ -84,6 +85,7 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
         }
         let message = match what {
             "search" => Some(Msg::Search(value.to_owned())),
+            "appearance" => value.parse().ok().map(Msg::Appearance),
             "review" => Some(Msg::OnlyReview(true)),
             "trash" => Some(Msg::ShowTrash),
             "delete" => Some(Msg::DeleteSelected),

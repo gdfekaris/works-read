@@ -17,7 +17,7 @@ mod pdf;
 mod preview;
 mod trial;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use works_core::log::{Level, Limits, Log};
@@ -27,10 +27,16 @@ use works_sandbox::Enforced;
 pub const APP_ID: &str = "io.github.gdfekaris.WorksRead";
 /// The reading list's folder inside the app's data folder.
 const FOLDER: &str = "works-read";
+/// The file, among the app's settings, that says how the window looks.
+const APPEARANCE_FILE: &str = "appearance";
 
 fn main() {
-    let (protections, start) = restrict_self();
-    relm4::RelmApp::new(APP_ID).run::<app::App>(app::Init { protections, start });
+    let (protections, start, appearance_file) = restrict_self();
+    relm4::RelmApp::new(APP_ID).run::<app::App>(app::Init {
+        protections,
+        start,
+        appearance_file,
+    });
 }
 
 /// Makes the app's folders, then locks the app down before GTK or
@@ -39,7 +45,7 @@ fn main() {
 /// files only in its own folders and connects over TCP only to port 443.
 /// The Flatpak sandbox already keeps it from the owner's files, so if an
 /// unusual kernel refuses a restriction, the app says so and carries on.
-fn restrict_self() -> (app::Protections, app::Start) {
+fn restrict_self() -> (app::Protections, app::Start, PathBuf) {
     use gtk::glib;
     // In the Flatpak these three are the app's alone. GTK and the
     // libraries under it keep their own files there too (font and shader
@@ -60,6 +66,17 @@ fn restrict_self() -> (app::Protections, app::Start) {
     #[cfg(feature = "preview")]
     let folder = preview::data_folder().unwrap_or_else(|| data_home.join(FOLDER));
     let data_dir = DataDir::open(&folder);
+    // The one setting, how the window looks, is kept apart from the
+    // list: among the app's settings, not in the list's folder.
+    #[cfg(not(feature = "preview"))]
+    let appearance_file = config.join(FOLDER).join(APPEARANCE_FILE);
+    // A development build keeps it with its made-up list, and leaves
+    // the real setting alone.
+    #[cfg(feature = "preview")]
+    let appearance_file = match preview::data_folder() {
+        Some(made_up) => made_up.join(APPEARANCE_FILE),
+        None => config.join(FOLDER).join(APPEARANCE_FILE),
+    };
 
     // Files picked through the file chooser are reached through the
     // document portal's folder; the graphics driver's devices live under
@@ -94,7 +111,7 @@ fn restrict_self() -> (app::Protections, app::Start) {
             app::Start::NoDataFolder(app::explain(&problem))
         }
     };
-    (protections, start)
+    (protections, start, appearance_file)
 }
 
 /// Writes the start of this run to the log. A log that cannot be written
