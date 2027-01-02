@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod appearance;
 pub mod date;
 pub mod error;
 pub mod export;
@@ -21,6 +22,7 @@ pub mod spend;
 pub mod storage;
 pub mod text;
 
+pub use appearance::Appearance;
 pub use date::{Date, FirstPublished, PartialDate, Timestamp, Year};
 pub use error::Error;
 pub use ident::Uid;
