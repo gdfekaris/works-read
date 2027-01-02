@@ -416,9 +416,13 @@ fn described() -> Vec<crate::Entry> {
     salt.description =
         Some(crate::Prose::new("A year on the <salt> road & back.\nTold by season.").unwrap());
     let zebra = Make::book("Zebra Crossing").author("Okafor, Ada").done();
-    for work in [&salt, &zebra] {
-        db.add_entry(work, &ReadingDetails::in_year(year(2020)), now())
-            .unwrap();
+    // Read in this order, so that every arrangement has Salt first.
+    for (position, work) in [&salt, &zebra].into_iter().enumerate() {
+        let reading = ReadingDetails {
+            position_in_year: Some(position as u32),
+            ..ReadingDetails::in_year(year(2020))
+        };
+        db.add_entry(work, &reading, now()).unwrap();
     }
     db.entries().unwrap()
 }
