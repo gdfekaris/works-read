@@ -180,6 +180,13 @@ pub enum Msg {
     ),
     /// Ask the model what the work on the open form is.
     FormSuggest,
+    /// The passphrase typed on the form, to unlock the saved key and
+    /// then ask.
+    FormUnlock(Passphrase),
+    /// A key typed on the form, to use without saving and then ask.
+    FormUseKey(ApiKey),
+    /// What was typed on the form for the key cannot be one.
+    FormKeyRefused(bool, &'static str),
     /// The model has answered that, for a draft or for the open form,
     /// or could not.
     Described(
@@ -208,10 +215,38 @@ pub enum Msg {
     PreviewFormEnd,
     #[cfg(feature = "preview")]
     PreviewDraft(Vec<PathBuf>),
+    /// The open form asking for a key, or with `true` a passphrase.
+    #[cfg(feature = "preview")]
+    PreviewNeedKey(bool),
     /// A made-up suggestion on the open form; `true` also uses it.
     #[cfg(feature = "preview")]
     PreviewSuggested(bool),
 }
+
+/// What to do with a passphrase or a key typed on the form: it is
+/// checked for shape here, so that a message only ever carries it in
+/// its guarded type.
+fn form_key(sender: &ComponentSender<App>) -> impl Fn(String, bool) + 'static {
+    let sender = sender.clone();
+    move |text, saved| {
+        sender.input(if saved {
+            match Passphrase::new(text) {
+                Some(passphrase) => Msg::FormUnlock(passphrase),
+                None => Msg::FormKeyRefused(true, "Type the key's passphrase."),
+            }
+        } else {
+            match ApiKey::new(text) {
+                Some(key) => Msg::FormUseKey(key),
+                None => Msg::FormKeyRefused(false, "That is not an API key."),
+            }
+        });
+    }
+}
+
+/// What the form says when the model cannot be asked without the key.
+const NEEDS_PASSPHRASE: &str = "The API key is locked. Type its passphrase to ask.";
+const NEEDS_KEY: &str = "No API key is in use. Paste one here to use it, unsaved, until the app \
+    closes or 15 minutes pass without use. To save a key, use API Key in the main menu.";
 
 /// A page that takes the entry's pane while the owner keeps something
 /// in order.
@@ -297,6 +332,9 @@ pub struct App {
     /// Who is waiting for the model to say what a work is. One such
     /// request is made at a time.
     describing: Option<Describing>,
+    /// The open form is waiting for the key to be unlocked, to ask the
+    /// model once it is.
+    suggest_when_unlocked: bool,
 }
 
 /// Who a suggested description and categories are for.
@@ -650,8 +688,11 @@ impl App {
         let view = FormView::new(&purpose, &draft.form, &reading, move || {
             answer.input(Msg::FormAddReading);
         });
-        let suggest = sender.clone();
-        view.on_suggest(move || suggest.input(Msg::FormSuggest));
+        view.on_suggest({
+            let sender = sender.clone();
+            move || sender.input(Msg::FormSuggest)
+        });
+        view.on_key(form_key(sender));
         self.page = None;
         self.done_button.set_visible(false);
         self.keep_button.set_visible(false);
@@ -687,11 +728,7 @@ impl App {
         let categories = db.categories().map_err(|problem| explain(&problem))?;
         let asked = Asked::new(form, offered(&categories)).map_err(|why| why.to_string())?;
         let Some(key) = self.session.key(Instant::now()).cloned() else {
-            return Err(
-                "This needs the API key, which is not unlocked. Save the entry, enter or \
-                 unlock the key from the main menu, then edit the entry and ask again."
-                    .to_owned(),
-            );
+            return Err("The API key is no longer unlocked.".to_owned());
         };
         let model = db.model().map_err(|problem| explain(&problem))?;
         let most = works_net::describe::most(&asked);
@@ -822,8 +859,11 @@ impl App {
         let view = FormView::new(&purpose, &work, &reading, move || {
             answer.input(Msg::FormAddReading);
         });
-        let suggest = sender.clone();
-        view.on_suggest(move || suggest.input(Msg::FormSuggest));
+        view.on_suggest({
+            let sender = sender.clone();
+            move || sender.input(Msg::FormSuggest)
+        });
+        view.on_key(form_key(sender));
         self.page = None;
         self.done_button.set_visible(false);
         self.keep_button
@@ -1427,6 +1467,7 @@ impl SimpleComponent for App {
             trial_report: String::new(),
             intake: None,
             describing: None,
+            suggest_when_unlocked: false,
         };
         // The key is forgotten after a quarter of an hour without use;
         // looking twice a minute is often enough.
@@ -1590,14 +1631,25 @@ impl SimpleComponent for App {
             Msg::KeyDone(outcome) => {
                 self.key_busy = false;
                 let saved = self.key_file.as_ref().is_some_and(|file| file.exists());
+                // A form that asked for the key is answered on the form.
+                let for_form = std::mem::take(&mut self.suggest_when_unlocked);
+                let form = (self.form.as_ref()).filter(|open| for_form && open.view.is_asking());
                 match outcome {
                     Ok(key) => {
                         self.session.unlock(key, saved, Instant::now());
                         self.say("The key is in use.");
+                        if let Some(open) = form {
+                            open.view.unlocked();
+                            sender.input(Msg::FormSuggest);
+                        }
                     }
                     Err(why) => {
                         self.session = Session::locked(saved, Instant::now());
-                        self.say(&format!("That did not work: {why}."));
+                        let said = format!("That did not work: {why}.");
+                        match form {
+                            Some(open) => open.view.need_key(saved, &said),
+                            None => self.say(&said),
+                        }
                     }
                 }
                 self.refresh_key_page(&sender);
@@ -1812,6 +1864,14 @@ impl SimpleComponent for App {
                 if open.view.is_asking() {
                     return;
                 }
+                if self.session.key(Instant::now()).is_none() {
+                    // Asked for here, so the form need not be left.
+                    let saved = self.session.is_saved();
+                    let why = if saved { NEEDS_PASSPHRASE } else { NEEDS_KEY };
+                    let Some(open) = &self.form else { return };
+                    return open.view.need_key(saved, why);
+                }
+                let Some(open) = &self.form else { return };
                 let (work, _) = open.view.read();
                 // A request of its own, which a stop pressed earlier
                 // does not reach.
@@ -1824,6 +1884,21 @@ impl SimpleComponent for App {
                 match asked {
                     Ok(()) => open.view.asking(),
                     Err(why) => open.view.not_suggested(&why),
+                }
+            }
+            Msg::FormUnlock(passphrase) => {
+                let Some(open) = &self.form else { return };
+                open.view.unlocking();
+                self.suggest_when_unlocked = true;
+                sender.input(Msg::KeyUnlock(passphrase));
+            }
+            Msg::FormUseKey(key) => {
+                self.session.unlock(key, false, Instant::now());
+                sender.input(Msg::FormSuggest);
+            }
+            Msg::FormKeyRefused(saved, why) => {
+                if let Some(open) = &self.form {
+                    open.view.need_key(saved, why);
                 }
             }
             Msg::Described(reserved, outcome) => {
@@ -2263,6 +2338,13 @@ impl SimpleComponent for App {
                 self.selected = self.shown().get(index).map(|entry| entry.reading.id);
                 self.refresh();
                 self.split.set_show_content(self.selected.is_some());
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewNeedKey(saved) => {
+                if let Some(open) = &self.form {
+                    let why = if saved { NEEDS_PASSPHRASE } else { NEEDS_KEY };
+                    open.view.need_key(saved, why);
+                }
             }
             #[cfg(feature = "preview")]
             Msg::PreviewSuggested(used) => {

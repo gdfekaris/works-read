@@ -11,7 +11,8 @@
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
 //!   `chosen`, `all`, `sort`, `save`, `keep`, `key`, `usekey`,
 //!   `appearance:WORD` (system, light, or dark, as the menu sets it),
-//!   `draft:FILE;FILE`, `suggested`, `used`, `size:WxH`.
+//!   `draft:FILE;FILE`, `needkey`, `needpass`,
+//!   `suggested`, `used`, `size:WxH`.
 //!   `dark` asks for the dark look.
 //! - `WORKS_READ_PREVIEW_CSS`: a stylesheet to lay over the app's own,
 //!   for trying a look. It must be inside the data folder too.
@@ -99,6 +100,11 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "end" => Some(Msg::PreviewFormEnd),
             // A made-up suggestion on the open form, as the model's
             // answer would show; `used` also takes both parts of it.
+            // The form asking for the key, as when the button is
+            // pressed with none in use. Never the button itself, which
+            // could send a request.
+            "needkey" => Some(Msg::PreviewNeedKey(false)),
+            "needpass" => Some(Msg::PreviewNeedKey(true)),
             "suggested" => Some(Msg::PreviewSuggested(false)),
             "used" => Some(Msg::PreviewSuggested(true)),
             "publishers" => Some(Msg::ShowPage(crate::app::Page::Publishers)),

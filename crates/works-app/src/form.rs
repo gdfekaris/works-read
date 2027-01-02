@@ -223,6 +223,13 @@ struct Suggest {
     button: gtk::Button,
     /// What is happening, or why no suggestion came.
     status: gtk::Label,
+    /// Where the key's passphrase, or a key, is typed when the model
+    /// cannot be asked without one, so the form need not be left.
+    key_box: gtk::Box,
+    key_entry: gtk::PasswordEntry,
+    key_button: gtk::Button,
+    /// Whether what is typed there is the passphrase of a saved key.
+    key_saved: Rc<Cell<bool>>,
     card: gtk::Box,
     description: gtk::Label,
     categories: gtk::Label,
@@ -262,6 +269,25 @@ impl Suggest {
             .css_classes(["dim-label"])
             .visible(false)
             .build();
+        let key_entry = gtk::PasswordEntry::builder()
+            .show_peek_icon(true)
+            .hexpand(true)
+            .build();
+        let key_button = gtk::Button::builder()
+            .css_classes(["suggested-action"])
+            .build();
+        let key_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(8)
+            .visible(false)
+            .build();
+        key_box.append(&key_entry);
+        key_box.append(&key_button);
+        {
+            // Enter in the box does what the button does.
+            let button = key_button.clone();
+            key_entry.connect_activate(move |_| button.emit_clicked());
+        }
         let description = suggested_text();
         let categories = suggested_text();
         let use_description = gtk::Button::with_label("Use Description");
@@ -294,11 +320,16 @@ impl Suggest {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
         root.append(&button);
         root.append(&status);
+        root.append(&key_box);
         root.append(&card);
         Self {
             root,
             button,
             status,
+            key_box,
+            key_entry,
+            key_button,
+            key_saved: Rc::default(),
             card,
             description,
             categories,
@@ -760,7 +791,55 @@ impl FormView {
         self.suggest.button.connect_clicked(move |_| asked());
     }
 
-    /// Whether an answer is awaited for this form.
+    /// What to do with what the owner types when the key is needed:
+    /// the text, and whether it is the passphrase of a saved key
+    /// (otherwise it is a key). The box is emptied as it is taken.
+    pub fn on_key(&self, typed: impl Fn(String, bool) + 'static) {
+        let (entry, saved) = (
+            self.suggest.key_entry.clone(),
+            self.suggest.key_saved.clone(),
+        );
+        self.suggest.key_button.connect_clicked(move |_| {
+            let text = entry.text().to_string();
+            entry.set_text("");
+            typed(text, saved.get());
+        });
+    }
+
+    /// Asks for the saved key's passphrase, or for a key if none is
+    /// saved, here on the form, with `why` said above the box.
+    pub fn need_key(&self, saved: bool, why: &str) {
+        let suggest = &self.suggest;
+        suggest.asking.set(false);
+        suggest.button.set_sensitive(true);
+        suggest.key_saved.set(saved);
+        suggest.key_entry.set_text("");
+        suggest.key_button.set_label(if saved {
+            "Unlock and Ask"
+        } else {
+            "Use and Ask"
+        });
+        suggest.say(why);
+        suggest.key_box.set_visible(true);
+        suggest.key_entry.grab_focus();
+    }
+
+    /// Shows that the key is being unlocked, which takes a moment.
+    pub fn unlocking(&self) {
+        self.suggest.asking.set(true);
+        self.suggest.button.set_sensitive(false);
+        self.suggest.key_box.set_visible(false);
+        self.suggest.say("Unlocking the key\u{2026}");
+    }
+
+    /// The key is unlocked and the model can now be asked.
+    pub fn unlocked(&self) {
+        self.suggest.asking.set(false);
+        self.suggest.button.set_sensitive(true);
+        self.suggest.status.set_visible(false);
+    }
+
+    /// Whether an answer, or the key, is awaited for this form.
     pub fn is_asking(&self) -> bool {
         self.suggest.asking.get()
     }
@@ -770,6 +849,7 @@ impl FormView {
         self.suggest.asking.set(true);
         self.suggest.button.set_sensitive(false);
         self.suggest.card.set_visible(false);
+        self.suggest.key_box.set_visible(false);
         self.suggest.say("Asking the model\u{2026}");
     }
 
