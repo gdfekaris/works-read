@@ -68,6 +68,8 @@ impl CatalogRecord {
 pub enum Source {
     Photo,
     Catalog,
+    /// The model's own words about the work, not read from anything.
+    Model,
 }
 
 impl Source {
@@ -76,6 +78,7 @@ impl Source {
         match self {
             Self::Photo => "read from the photos",
             Self::Catalog => "from the catalog",
+            Self::Model => "written by the model",
         }
     }
 }
@@ -163,6 +166,25 @@ pub fn draft(extracted: &Extracted, looked: &Looked) -> Draft {
     if extracted.is_empty() {
         notes.push("Nothing could be read from the photos.".to_owned());
     }
+    if extracted.description.is_some() {
+        sources.insert(Field::Description, Source::Model);
+    }
+    if !extracted.categories.is_empty() {
+        sources.insert(Field::Categories, Source::Model);
+    }
+    if extracted.description.is_some() || !extracted.categories.is_empty() {
+        notes.push(
+            "The description and categories were written by the model from what it knows of \
+             the book, not read from the photos. Check them."
+                .to_owned(),
+        );
+    }
+    if extracted.description_too_long {
+        notes.push(
+            "The model's description was longer than a description may be, so it was left out."
+                .to_owned(),
+        );
+    }
     if extracted.isbn_misread {
         notes.push(
             "An ISBN was read from the photos but its check digit fails, so it was left out. \
@@ -247,7 +269,8 @@ mod tests {
         "city": null, "year_published": "2019", "year_first_published": null,
         "edition": null, "volume": null, "series": null, "isbn": "9780306406157",
         "people": [{"role": "author", "family_name": "Okafor", "given_names": "Ada",
-                    "suffix": null}]}"#;
+                    "suffix": null}],
+        "description": null, "form": "unknown", "subjects": []}"#;
 
     fn line(text: &str) -> Option<Line> {
         Some(Line::new(text).unwrap())
@@ -428,5 +451,32 @@ mod tests {
         ] {
             assert_eq!(CatalogRecord::from_stored(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn what_the_model_wrote_about_the_work_is_marked_as_its_own() {
+        let mut read = read();
+        // Nothing of the kind in the answer: no mark and no note.
+        let plain = draft(&read, &Looked::NoIsbn);
+        assert!(!plain.sources.contains_key(&Field::Description));
+        assert!(!plain.notes.iter().any(|note| note.contains("the model")));
+
+        read.description = Some(crate::Prose::new("A year on a harbor.").unwrap());
+        read.categories = vec!["Nonfiction", "Memoir"];
+        let drafted = draft(&read, &Looked::Found(record()));
+        assert_eq!(drafted.sources[&Field::Description], Source::Model);
+        assert_eq!(drafted.sources[&Field::Categories], Source::Model);
+        assert_eq!(drafted.sources[&Field::Title], Source::Photo);
+        assert_eq!(drafted.form.get(Field::Description), "A year on a harbor.");
+        assert_eq!(drafted.form.get(Field::Categories), "Nonfiction, Memoir");
+        assert!(
+            (drafted.notes.iter())
+                .any(|note| note.contains("written by the model") && note.contains("Check them"))
+        );
+
+        read.description = None;
+        read.description_too_long = true;
+        let drafted = draft(&read, &Looked::NoIsbn);
+        assert!(drafted.notes.iter().any(|note| note.contains("left out")));
     }
 }

@@ -1814,7 +1814,9 @@ impl SimpleComponent for App {
                     "people": [{"role": "author", "family_name": "Okafor",
                                 "given_names": "Ada", "suffix": null},
                                {"role": "afterword", "family_name": "Reyes",
-                                "given_names": "Ben", "suffix": null}]}"#;
+                                "given_names": "Ben", "suffix": null}],
+                    "description": "A memoir of a year spent working on a harbor.",
+                    "form": "Nonfiction", "subjects": ["Memoir", "History"]}"#;
                 let line = |text: &str| Line::new(text).ok();
                 let catalog = CatalogRecord {
                     title: line("Low tide"),

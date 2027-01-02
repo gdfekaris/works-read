@@ -17,7 +17,10 @@ const ANSWER: &str = r#"{
     "people": [
         {"role": "author", "family_name": "Okafor", "given_names": "Ada", "suffix": null},
         {"role": "translator", "family_name": "Reyes", "given_names": "Ben", "suffix": "Jr."}
-    ]
+    ],
+    "description": "A memoir of a year spent working on a harbor.",
+    "form": "Nonfiction",
+    "subjects": ["Memoir", "History"]
 }"#;
 
 /// [`ANSWER`] with one thing changed.
@@ -82,6 +85,8 @@ fn nothing_read_is_an_empty_form_not_an_error() {
             *value = Value::Null;
         }
         answer["people"] = json!([]);
+        answer["form"] = json!("unknown");
+        answer["subjects"] = json!([]);
     });
     let extracted = Extracted::from_answer(&nothing).unwrap();
     assert!(extracted.is_empty());
@@ -356,5 +361,109 @@ fn failures_are_said_in_words() {
         ExtractError::Lost("timed out".into())
             .to_string()
             .contains("may still be charged")
+    );
+}
+
+#[test]
+fn the_models_own_words_about_the_work_are_taken_and_kept_apart() {
+    let extracted = Extracted::from_answer(ANSWER).unwrap();
+    assert_eq!(
+        extracted.description.as_ref().unwrap().as_str(),
+        "A memoir of a year spent working on a harbor."
+    );
+    assert_eq!(extracted.categories, ["Nonfiction", "Memoir", "History"]);
+    let form = extracted.to_form();
+    assert_eq!(
+        form.get(Field::Description),
+        "A memoir of a year spent working on a harbor."
+    );
+    assert_eq!(form.get(Field::Categories), "Nonfiction, Memoir, History");
+    let details = form.to_details().unwrap();
+    assert_eq!(details.categories.len(), 3);
+
+    // A work the model does not know has none of the three.
+    let unknown = changed(|answer| {
+        answer["description"] = Value::Null;
+        answer["form"] = json!("unknown");
+        answer["subjects"] = json!([]);
+    });
+    let extracted = Extracted::from_answer(&unknown).unwrap();
+    assert_eq!(extracted.description, None);
+    assert!(extracted.categories.is_empty());
+    assert!(!extracted.is_empty());
+    assert_eq!(extracted.to_form().get(Field::Categories), "");
+}
+
+#[test]
+fn a_description_too_long_is_left_out_and_subjects_are_trimmed() {
+    let long = changed(|answer| {
+        answer["description"] = json!("a".repeat(MAX_DESCRIPTION_CHARS + 1));
+        answer["subjects"] = json!(["Memoir", "History", "Memoir", "Art", "Music", "Science"]);
+    });
+    let extracted = Extracted::from_answer(&long).unwrap();
+    assert_eq!(extracted.description, None);
+    assert!(extracted.description_too_long);
+    assert_eq!(
+        extracted.categories,
+        ["Nonfiction", "Memoir", "History", "Art"]
+    );
+    // The rest of the answer is still used.
+    assert_eq!(extracted.to_form().get(Field::Title), "Low Tide");
+
+    let at_the_limit = changed(|answer| {
+        answer["description"] = json!("a".repeat(MAX_DESCRIPTION_CHARS));
+    });
+    let extracted = Extracted::from_answer(&at_the_limit).unwrap();
+    assert!(extracted.description.is_some() && !extracted.description_too_long);
+}
+
+#[test]
+fn words_the_model_was_not_offered_refuse_the_answer() {
+    for (name, value) in [
+        ("form", json!("Cookbook")),
+        ("form", Value::Null),
+        ("subjects", json!(["Gardening"])),
+        ("subjects", json!("Memoir")),
+        ("subjects", json!([7])),
+        ("description", json!(7)),
+        ("description", json!("a\u{7}b")),
+    ] {
+        let answer = changed(|answer| answer[name] = value.clone());
+        assert!(
+            matches!(Extracted::from_answer(&answer), Err(Unusable::Malformed(_))),
+            "{name}: {value}"
+        );
+    }
+}
+
+#[test]
+fn the_words_offered_can_each_be_a_category() {
+    let mut all: Vec<&str> = FORMS.iter().chain(SUBJECTS.iter()).copied().collect();
+    for word in &all {
+        // The form takes categories between commas.
+        assert!(!word.contains(','), "{word}");
+        assert!(Line::new(word).is_ok(), "{word}");
+        assert_ne!(*word, NO_FORM);
+    }
+    let count = all.len();
+    all.sort_by_key(|word| word.to_lowercase());
+    all.dedup_by_key(|word| word.to_lowercase());
+    assert_eq!(all.len(), count);
+    // The instructions name the three fields, and the schema offers
+    // exactly these words.
+    for name in ["description", "form", "subjects"] {
+        assert!(INSTRUCTIONS.contains(&format!("- {name}:")), "{name}");
+    }
+    let schema = schema();
+    assert_eq!(
+        schema["properties"]["form"]["enum"]
+            .as_array()
+            .unwrap()
+            .len(),
+        FORMS.len() + 1
+    );
+    assert_eq!(
+        schema["properties"]["subjects"]["items"]["enum"],
+        json!(SUBJECTS)
     );
 }
