@@ -211,6 +211,10 @@ pub enum Msg {
     PreviewOrder(usize),
     #[cfg(feature = "preview")]
     PreviewSelect(usize),
+    /// The list narrowed to whoever is first credited on the Nth
+    /// entry shown.
+    #[cfg(feature = "preview")]
+    PreviewPerson(usize),
     #[cfg(feature = "preview")]
     PreviewFormEnd,
     #[cfg(feature = "preview")]
@@ -303,6 +307,13 @@ pub struct App {
     nothing_found: adw::StatusPage,
     title: adw::WindowTitle,
     filters: Filters,
+    /// Above the list while it is narrowed to one person: who, and
+    /// what the list holds of theirs.
+    person_strip: gtk::Box,
+    person_name: gtk::Label,
+    person_summary: gtk::Label,
+    /// For the entry's page, which is built where no sender is passed.
+    input: relm4::Sender<Msg>,
     /// On the page that stands in for an empty list, while filters
     /// are what emptied it.
     clear_filters: gtk::Button,
@@ -515,6 +526,18 @@ impl App {
     /// the filters that are on. One the list no longer has anything
     /// for is taken off.
     fn fill_filters(&mut self) {
+        // A person renamed or no longer credited cannot be shown.
+        let credited = (self.options.person.as_ref())
+            .and_then(|person| Some((person, view::credited(&self.entries, person)?)));
+        match credited {
+            Some((person, credited)) => {
+                self.person_name.set_label(&details::name(person));
+                self.person_summary
+                    .set_label(&filters::credited_words(&credited));
+            }
+            None => self.options.person = None,
+        }
+        self.person_strip.set_visible(self.options.person.is_some());
         let review = view::review_offered(&self.entries, &self.options);
         self.filters
             .show(view::offered(&self.entries), review, &mut self.options);
@@ -535,7 +558,10 @@ impl App {
                 .map(|e| &e.reading)
                 .collect();
             let original = self.originals.get(&entry.reading.id).map(String::as_str);
-            details::page(entry, &readings, original)
+            let input = self.input.clone();
+            details::page(entry, &readings, original, move |person| {
+                input.emit(Msg::Filter(Filter::Person(Some(person))));
+            })
         });
         self.entry_buttons.set_sensitive(page.is_some());
         match page {
@@ -1316,6 +1342,46 @@ impl SimpleComponent for App {
         list_header.pack_end(&view_menu);
         let list_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list_content.append(&notice);
+        // Who the list is narrowed to, with the way back.
+        let person_name = gtk::Label::builder()
+            .use_markup(false)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .build();
+        let person_summary = gtk::Label::builder()
+            .use_markup(false)
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["dim-label", "caption"])
+            .build();
+        let person_words = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .build();
+        person_words.append(&person_name);
+        person_words.append(&person_summary);
+        let person_close = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text("Show the Whole List Again")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "circular"])
+            .build();
+        let s = sender.clone();
+        person_close.connect_clicked(move |_| s.input(Msg::Filter(Filter::Person(None))));
+        let person_strip = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .margin_top(8)
+            .margin_bottom(8)
+            .margin_start(18)
+            .margin_end(12)
+            .visible(false)
+            .build();
+        person_strip.append(&person_words);
+        person_strip.append(&person_close);
+        list_content.append(&person_strip);
         list_content.append(&stack);
         let list_side = adw::ToolbarView::new();
         list_side.add_top_bar(&list_header);
@@ -1435,6 +1501,10 @@ impl SimpleComponent for App {
             nothing_found,
             title,
             filters,
+            person_strip,
+            person_name,
+            person_summary,
+            input: sender.input_sender().clone(),
             clear_filters,
             toasts,
             trash: None,
@@ -1509,6 +1579,11 @@ impl SimpleComponent for App {
                 let before = self.options.clone();
                 filter.apply(&mut self.options);
                 if self.options != before {
+                    // On a narrow window the list is behind the page
+                    // the person was chosen from.
+                    if self.options.person.is_some() && self.options.person != before.person {
+                        self.split.set_show_content(false);
+                    }
                     self.fill_filters();
                     self.refresh();
                 }
@@ -2312,6 +2387,13 @@ impl SimpleComponent for App {
                 self.selected = self.shown().get(index).map(|entry| entry.reading.id);
                 self.refresh();
                 self.split.set_show_content(self.selected.is_some());
+            }
+            #[cfg(feature = "preview")]
+            Msg::PreviewPerson(index) => {
+                let person = (self.shown().get(index))
+                    .and_then(|entry| entry.work.details.contributors.first())
+                    .map(|contributor| contributor.name.clone());
+                sender.input(Msg::Filter(Filter::Person(person)));
             }
             #[cfg(feature = "preview")]
             Msg::PreviewNeedKey(saved) => {

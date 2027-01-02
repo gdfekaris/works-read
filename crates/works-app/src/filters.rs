@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use works_core::library::view::{Offered, Options, Rated};
-use works_core::{Format, Rating, WorkType, Year};
+use works_core::library::view::{Credited, Offered, Options, Rated};
+use works_core::{Format, PersonName, Rating, WorkType, Year};
 
 /// One change asked for in the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +23,10 @@ pub enum Filter {
     Review(bool),
     NoDescription(bool),
     NoCategories(bool),
+    /// Only what credits this person. Chosen from an entry's page or
+    /// the People page, not in the panel: there are too many names
+    /// for a list to pick from.
+    Person(Option<PersonName>),
     Clear,
 }
 
@@ -38,6 +42,7 @@ impl Filter {
             Self::Review(only) => options.review_only = only,
             Self::NoDescription(only) => options.no_description = only,
             Self::NoCategories(only) => options.no_categories = only,
+            Self::Person(person) => options.person = person,
             Self::Clear => options.clear_filters(),
         }
     }
@@ -75,6 +80,38 @@ pub fn button_label(on: usize) -> String {
         0 => "Filters".to_owned(),
         on => format!("Filters ({on})"),
     }
+}
+
+/// One person's place on the list in a line: how much of theirs is
+/// there, over which years, and in what parts.
+pub fn credited_words(credited: &Credited) -> String {
+    let works = match credited.works {
+        1 => "1 work".to_owned(),
+        works => format!("{works} works"),
+    };
+    let (first, last) = credited.years;
+    let years = if first == last {
+        format!("read {first}")
+    } else {
+        format!("read {first} to {last}")
+    };
+    let mut said = format!("{works}, {years}");
+    // One part in everything needs no count: the number is above.
+    match credited.roles.as_slice() {
+        [(role, _)] => {
+            said.push_str("  ·  ");
+            said.push_str(crate::details::role_word(*role));
+        }
+        roles => {
+            for (role, count) in roles {
+                said.push_str(&format!(
+                    "  ·  {} {count}",
+                    crate::details::role_word(*role)
+                ));
+            }
+        }
+    }
+    said
 }
 
 /// What the page that stands in for an empty list says.
@@ -373,6 +410,36 @@ mod tests {
         }
         assert_eq!(rated(4), Some(Rated::AtLeast(Rating::new(4).unwrap())));
         assert_eq!(rated(9), None);
+    }
+
+    #[test]
+    fn a_persons_place_on_the_list_is_said_in_a_line() {
+        use works_core::Role;
+        let year = |y| Year::new(y).unwrap();
+        let mut credited = Credited {
+            works: 14,
+            years: (year(2017), year(2026)),
+            roles: vec![(Role::Writer, 12), (Role::Artist, 2)],
+        };
+        assert_eq!(
+            credited_words(&credited),
+            "14 works, read 2017 to 2026  ·  Writer 12  ·  Artist 2"
+        );
+        credited = Credited {
+            works: 1,
+            years: (year(2020), year(2020)),
+            roles: vec![(Role::Translator, 1)],
+        };
+        assert_eq!(
+            credited_words(&credited),
+            "1 work, read 2020  ·  Translator"
+        );
+        let mut options = Options::default();
+        Filter::Person(works_core::library::form::name_from_text("Okafor, Ada").ok())
+            .apply(&mut options);
+        assert_eq!(options.filters(), 1);
+        Filter::Clear.apply(&mut options);
+        assert_eq!(options.person, None);
     }
 
     #[test]

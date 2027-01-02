@@ -11,7 +11,8 @@
 //!   `group:N`, `order:N`, `review`, `trash`, `delete`, `add`, `edit`,
 //!   `chosen`, `all`, `sort`, `save`, `keep`, `key`, `usekey`,
 //!   `appearance:WORD` (system, light, or dark, as the menu sets it),
-//!   `filter:WHAT` (see below),
+//!   `filter:WHAT` (see below), `person:N` (the list narrowed to
+//!   whoever is first credited on the Nth entry shown),
 //!   `draft:FILE;FILE`, `needkey`, `needpass`,
 //!   `suggested`, `used`, `size:WxH`.
 //!   `dark` asks for the dark look.
@@ -146,6 +147,7 @@ pub fn after_start(window: &adw::ApplicationWindow, sender: &ComponentSender<App
             "group" => value.parse().ok().map(Msg::PreviewGroup),
             "order" => value.parse().ok().map(Msg::PreviewOrder),
             "select" => value.parse().ok().map(Msg::PreviewSelect),
+            "person" => value.parse().ok().map(Msg::PreviewPerson),
             _ => None,
         };
         if let Some(message) = message {

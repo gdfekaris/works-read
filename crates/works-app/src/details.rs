@@ -29,7 +29,8 @@ fn group(title: &str) -> adw::PreferencesGroup {
     adw::PreferencesGroup::builder().title(title).build()
 }
 
-fn name(name: &PersonName) -> String {
+/// A name as it is said: given name first.
+pub fn name(name: &PersonName) -> String {
     match name {
         PersonName::Personal {
             family,
@@ -90,7 +91,14 @@ fn stars(rating: u8) -> String {
 /// The page for one entry. `readings` are every reading of the work
 /// still on the list, the selected one among them; `original` is the
 /// entry's wording in the document it was imported from, if it was.
-pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk::Widget {
+/// `show_person` is told when a credited name is pressed, to show
+/// everything else that credits them.
+pub fn page(
+    entry: &Entry,
+    readings: &[&Reading],
+    original: Option<&str>,
+    show_person: impl Fn(PersonName) + Clone + 'static,
+) -> gtk::Widget {
     let work = &entry.work.details;
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -203,10 +211,13 @@ pub fn page(entry: &Entry, readings: &[&Reading], original: Option<&str>) -> gtk
     if !work.contributors.is_empty() {
         let people = group("People");
         for contributor in &work.contributors {
-            people.add(&field(
-                role_word(contributor.role),
-                &name(&contributor.name),
-            ));
+            let row = field(role_word(contributor.role), &name(&contributor.name));
+            row.set_activatable(true);
+            row.set_tooltip_text(Some("Show Everything That Credits This Person"));
+            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+            let (person, show) = (contributor.name.clone(), show_person.clone());
+            row.connect_activated(move |_| show(person.clone()));
+            people.add(&row);
         }
         column.append(&people);
     }

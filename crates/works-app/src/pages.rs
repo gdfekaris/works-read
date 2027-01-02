@@ -8,6 +8,7 @@ use works_core::mla::publisher_by_rule;
 use works_core::{Category, Line, Person};
 
 use crate::app::{App, Msg};
+use crate::filters::Filter;
 
 /// A page: a few words on what it is for, then its rows.
 fn page(about: &str, rows: &gtk::ListBox, nothing: &str) -> gtk::Widget {
@@ -116,6 +117,19 @@ pub fn people(
     for person in all {
         let count = credits.get(&person.id).copied().unwrap_or(0);
         let entry = row(&works(count), &name_as_text(&person.name));
+        if count > 0 {
+            let show = gtk::Button::builder()
+                .icon_name("view-list-symbolic")
+                .tooltip_text("Show Everything That Credits This Person")
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let (name, sender) = (person.name.clone(), sender.clone());
+            show.connect_clicked(move |_| {
+                sender.input(Msg::Filter(Filter::Person(Some(name.clone()))));
+            });
+            entry.add_suffix(&show);
+        }
         let (id, sender) = (person.id, sender.clone());
         entry.connect_apply(move |entry| {
             sender.input(Msg::RenamePerson(id, entry.text().into()));
