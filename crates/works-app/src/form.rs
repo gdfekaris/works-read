@@ -463,6 +463,21 @@ impl FormView {
 
         let (description_box, description) = notes_box("Description", work.get(Field::Description));
         description.set_tooltip_text(Some(Field::Description.help(work.kind)));
+        if let Purpose::FromPhotos { draft, .. } = purpose
+            && let Some(source) = draft.sources.get(&Field::Description)
+        {
+            // Where the words came from, until the owner changes them
+            // and they are the owner's.
+            let note = gtk::Label::builder()
+                .label(source.label())
+                .xalign(0.0)
+                .css_classes(["dim-label", "caption"])
+                .build();
+            description_box.append(&note);
+            description
+                .buffer()
+                .connect_changed(move |_| note.set_visible(false));
+        }
         column.append(&description_box);
         let (work_notes_box, work_notes) = notes_box("Notes on the work", work.get(Field::Notes));
         column.append(&work_notes_box);
